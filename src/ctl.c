@@ -65,6 +65,7 @@ void ctl_init(hb_ctl *c, const char *version)
     c->req_hs_volume = -1;
     c->hs_volume = -1;
     c->key_vol = 1;
+    c->ear_mute = 1;
     c->auto_connect = 1;
     c->chip_vid = c->chip_pid = -1;
     c->bt_pref[0] = 0;
@@ -76,6 +77,9 @@ void ctl_init(hb_ctl *c, const char *version)
     c->batt_src = 0;
     c->batt_chg = -1;
     c->batt_part[0] = c->batt_part[1] = c->batt_part[2] = -1;
+    c->aap_on = c->aap_mode = c->aap_req_mode = c->ear_muted = 0;
+    c->aap_ca = c->aap_req_ca = -1;
+    c->aap_ear[0] = c->aap_ear[1] = -1;
     c->batt_none = 0;
     c->link_rssi = 127;
     c->link_lq = -1;
@@ -124,6 +128,9 @@ void ctl_clear_link(hb_ctl *c, int drop_device)
     c->batt_src = 0;
     c->batt_chg = -1;
     c->batt_part[0] = c->batt_part[1] = c->batt_part[2] = -1;
+    c->aap_on = c->aap_mode = c->aap_req_mode = c->ear_muted = 0;
+    c->aap_ca = c->aap_req_ca = -1;
+    c->aap_ear[0] = c->aap_ear[1] = -1;
     c->batt_none = 0;
     c->link_rssi = 127;
     c->link_lq = -1;

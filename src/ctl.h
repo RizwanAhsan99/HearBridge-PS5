@@ -96,6 +96,15 @@ typedef struct {
     int batt_src;          /* 0 none, 1 HF indicator (exact), 2 Apple (10 % steps) */
     int batt_chg;          /* 1 charging (HFP dock), 0 not, -1 unknown */
     int batt_part[3];      /* AirPods (AAP): left, right, case percent, -1 unknown */
+    int aap_on;            /* AirPods (AAP) channel up on this link */
+    int aap_mode;          /* noise control 1 off, 2 ANC, 3 transparency, 4 adaptive; 0 unknown */
+    int aap_ca;            /* Conversational Awareness 1 on, 0 off, -1 unknown */
+    int aap_ear[2];        /* buds: 0 in ear, 1 out, 2 in case, -1 unknown */
+    int aap_req_mode;      /* page asked for this noise control (1..4), 0 none */
+    int aap_req_ca;        /* page asked for Conversational Awareness 0/1, -1 none */
+    int ear_mute;          /* mute while both AirPods are out (all AirPods, saved, default on) */
+    int ear_mute_dirty;    /* write ear_mute down */
+    int ear_muted;         /* muted right now: both buds out */
     int batt_none;         /* connected a while, the headset reported nothing */
     int hs_moves;          /* volume changes made on the headset itself */
     int key_vol;           /* earbud next / previous keys change the volume (all headsets, default on) */

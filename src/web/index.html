@@ -261,6 +261,7 @@ background:linear-gradient(90deg,transparent calc(25% - 1px),var(--deck) calc(25
 .lq{display:inline-flex;align-items:center;gap:var(--s2)}.lq .bars{height:1.05rem}
 .lq small{font-size:.74rem;font-weight:700;color:var(--ink2)}
 .batt{flex-wrap:wrap}.batt small{flex-basis:100%;font-size:.74rem;font-weight:700;color:var(--ink2)}
+#appanel{margin:var(--s2) 0}#appanel .seg{grid-auto-flow:row;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr))}#appanel .night{width:100%;margin-top:var(--s1)}#appanel[hidden],#appanel [hidden]{display:none!important}
 .bars.b2 i.on{background:var(--warn)}.bars.b1 i.on{background:var(--bad)}
 /* headset volume moved on the headset itself */
 .sync{display:inline-block;margin-inline-start:.5rem;padding:0 .4rem;font-size:.66rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--void);background:var(--ember);opacity:0;transition:opacity .4s}
@@ -1518,6 +1519,19 @@ html{font-size:14px!important}
   .v2 #pg2 .kv { padding-top: .3rem !important; padding-bottom: .3rem !important; }
   .v2 #pg2 .togrow, .v2 #pg2 .arow { padding: .55rem .85rem !important; margin: .45rem 0 !important; }
 }
+/* AirPods card: the two switches side by side, so the headsets list below keeps its rows */
+.v2 #appanel{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:.6rem;margin:0 0 1rem}
+.v2 #appanel>.sub,.v2 #appanel>.seg{grid-column:1/-1;margin:0}
+.v2 #appanel button.night{margin:0;padding:.65rem .9rem}
+.v2 #appanel .night b{font-size:1.05rem!important}
+.v2 #appanel .nt{min-width:0}
+.v2 #appanel .night b{line-height:1.2}
+.v2 #appanel .night small{font-size:.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.v2 #hspanel .hsinfo{margin-bottom:1rem}
+.v2 #appanel .sw{margin-inline-start:.7rem}
+/* with two or more saved headsets, never squeeze the list below two rows; the panel scrolls instead */
+.v2 #hspanel .qs.many{min-height:12rem}
+.v2 #hspanel{overflow-y:auto}
 </style>
 </head>
 <body><div class="wrap v2">
@@ -1544,6 +1558,7 @@ html{font-size:14px!important}
 <div class="view">
 <main class="grid" id="home"><section class="hero card" id="hspanel" style="--acc:var(--lime)"><div class="hhead"><p class="label" data-i18n="headsetPanel">Headset</p></div><div class="now"><span class="nowico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 15v-3a7 7 0 0 1 14 0v3" fill="none" stroke="currentColor" stroke-width="2.4"/><rect x="3" y="14" width="5" height="7" rx="1.5" fill="currentColor"/><rect x="16" y="14" width="5" height="7" rx="1.5" fill="currentColor"/></svg></span><span class="nowt"><p class="dev" id="dev">-</p><p class="nows" id="nows"></p></span><button type="button" id="hsconn" data-i18n="disconnect">Disconnect</button></div>
 <div class="hsinfo"><span class="hsi"><span class="k" data-i18n="battery">Battery</span><span class="v" id="batm">-</span></span><span class="hsi"><span class="k" data-i18n="signal">Signal</span><span class="v" id="lqm">-</span></span><span class="hsi"><span class="k" data-i18n="adapterShort">Adapter</span><span class="v" id="adm">-</span></span></div>
+<div id="appanel" hidden><p class="sub" data-i18n="apTitle">AirPods</p><div class="seg" id="apmode"><button type="button" id="apm1" data-i18n="apOff">Off</button><button type="button" id="apm2" data-i18n="apAnc">Noise Cancellation</button><button type="button" id="apm3" data-i18n="apTrans">Transparency</button><button type="button" id="apm4" data-i18n="apAdaptive">Adaptive</button></div><button type="button" class="night" id="apca"><span class="nt"><b data-i18n="apCa">Conversational Awareness</b><small data-i18n="apCaHint">Lowers the sound when you start talking</small></span><span class="sw"></span></button><button type="button" class="night" id="apear"><span class="nt"><b data-i18n="apEar">Mute when both AirPods are out</b><small id="apearst"></small></span><span class="sw"></span></button></div>
 <div id="stats" style="display:none"><div class="kv hskv">
 <span class="k" data-i18n="format">Format</span><span class="chips" id="fmt">-</span>
 <span class="k" data-i18n="link">Link quality</span><span class="v" id="lqv">-</span>
@@ -1757,7 +1772,7 @@ for(i=0;i<SAVL.length;i++){d=SAVL[i];if(d.current)cur=d;
 var cls=d.current?(on?'act':'cur'):'',sub=d.current?(on?t('playing'):busy?t('connecting')+'…':t('notConnected')):t('tapSwitch');
 h+='<button type="button" class="'+cls+'" data-q="'+esc(d.addr)+'"'+(d.current&&on?' data-on="1"':'')+'><span class="qi">'+icon(kindOf(d.cod))+'</span><span class="qt"><b>'+esc(d.name||d.addr)+'</b><small>'+esc(sub)+'</small></span>'+(d.current&&on?'':'<span class="qsw">'+esc(t(on?'switchBtn':'connect'))+'</span>')+'</button>'}
 if(!SAVL.length)h='<p>'+esc(t('noSaved'))+'</p>';
-if($('qs').hbHtml!==h){$('qs').hbHtml=h;$('qs').innerHTML=h;var b=$('qs').getElementsByTagName('button');
+if($('qs').hbHtml!==h){$('qs').hbHtml=h;$('qs').innerHTML=h;$('qs').className='qs'+(SAVL.length>1?' many':'');var b=$('qs').getElementsByTagName('button');
 for(i=0;i<b.length;i++)b[i].onclick=function(){if(this.getAttribute('data-on'))return;
 act('/api/select?addr='+this.getAttribute('data-q'));this.getElementsByTagName('small')[0].textContent=t('connecting')+'…'}}
 var hc=$('hsconn');hc.style.visibility=cur&&!busy?'':'hidden';LASTNM=cur?(cur.name||cur.addr):'';if(!on&&!linked())$('nows').textContent=LASTNM?t('lastUsed').replace('%s',LASTNM):'';hc.textContent=on?t('disconnect'):t('connect')+(LASTNM?' '+LASTNM:'');hc.className=on?'':'act';hc.hbOn=on}
@@ -1888,6 +1903,12 @@ bh='<span class="batt"><span class="bat'+c+'"><i style="width:calc('+b.pct+'% - 
 else if(b.status)bh='<span class="batt bst '+esc(b.status)+'">'+esc(t(BATK[b.status]))+'</span>';
 else if(b.none&&S.connected)bh='<span class="batt bnone">'+esc(t('batNone'))+'</span>';
 setHtml('batv',bh);setHtml('batm',S.connected?bh:'-');
+/* AirPods (AAP): noise control, Conversational Awareness, ear detection mute */
+var ap=S.airpods||{},apOn=!!(ap.on&&S.connected);$('appanel').hidden=!apOn;
+if(apOn){$('apmode').hidden=!ap.mode;for(var m=1;m<=4;m++)$('apm'+m).className=ap.mode==m?'act':'';
+$('apca').hidden=!(ap.ca>=0);$('apca').className='night'+(ap.ca>0?' on':'');$('apear').className='night'+(ap.ear_mute?' on':'');
+var e=ap.ear||[-1,-1],ein=(e[0]===0?1:0)+(e[1]===0?1:0);
+$('apearst').textContent=t(ap.ear_muted?'apEarMuted':e[0]<0||e[1]<0?'apEarHint':ein==2?'apEarBoth':ein==1?'apEarOne':'apEarNone')}
 var lh='-',lm='-';if(l.score>=0){var n=l.score>=80?4:l.score>=55?3:l.score>=30?2:1,bb='<span class="bars b'+n+'">';for(var i=1;i<=4;i++)bb+='<i'+(i<=n?' class="on"':'')+'></i>';bb+='</span>';
 lh='<span class="lq">'+bb+l.score+'%<small>'+(l.lq>=0||l.rssi?'RSSI '+l.rssi+' · ':'')+esc(t('drops').replace('%s',l.drops_min|0))+'</small></span>';
 lm='<span class="lq">'+bb+t(['','sigWeak','sigFair','sigGood','sigGreat'][n])+'</span>'}
@@ -1915,6 +1936,9 @@ $('gupd').onclick=function(){if(this.disabled)return;this.disabled=true;this.cla
 $('night').onclick=function(){act('/api/night?on='+(S&&S.night&&S.night.on?0:1))};$('qnight').onclick=function(){$('night').onclick()};
 for(var qi=0;qi<5;qi++)$('qp'+qi).onclick=(function(n){return function(){$('pr'+n).onclick()}})(qi);
 $('keyvol').onclick=function(){act('/api/keyvol?on='+(S&&S.key_vol===0?1:0))};
+[1,2,3,4].forEach(function(m){$('apm'+m).onclick=function(){act('/api/airpods?mode='+m)}});
+$('apca').onclick=function(){var ap=S&&S.airpods||{};act('/api/airpods?ca='+(ap.ca>0?0:1))};
+$('apear').onclick=function(){var ap=S&&S.airpods||{};act('/api/airpods?earmute='+(ap.ear_mute?0:1))};
 $('autoconn').onclick=function(){act('/api/autoconnect?on='+(S&&S.auto_connect===0?1:0))};
 /* settings overlay */
 var TAB=0,NTAB=4,PGC=['var(--lime)','var(--violet)','var(--ember)','var(--gold)'];function setTab(n){TAB=n;for(var i=0;i<NTAB;i++){$('tb'+i).className=i==n?'on':'';$('pg'+i).className='pg'+(i==n?' on':'')}$('tbhome').className='home';var ts=$('tb'+n).getElementsByTagName?$('tb'+n).getElementsByTagName('span'):[];$('pgtitle').textContent=ts.length?ts[0].textContent:'';$('setm').style.setProperty&&$('setm').style.setProperty('--pgc',PGC[n])}

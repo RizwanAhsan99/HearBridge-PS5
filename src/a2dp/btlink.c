@@ -57,6 +57,8 @@ enum {
 #define CFG_OPT_MAX    16
 #define HFP_CLOSE_WAIT_MS 600     /* our RFCOMM close: both UAs */
 #define HFP_OPEN_WAIT_MS  8000    /* our RFCOMM open: each step (L2CAP, then RFCOMM) */
+/* Our AAP channel: open, handshake sent, features sent, ready, gave up. */
+enum { AAP_ST_IDLE = 0, AAP_ST_L2CAP, AAP_ST_HELLO, AAP_ST_FEATURES, AAP_ST_READY, AAP_ST_FAILED };
 #define DISC_RSP_WAIT_MS  1000    /* L2CAP DISC_RSPs before the HCI Disconnect */
 /* Once our ACL is up, authentication + encryption get this long of their
  * own, whatever was left of the caller's page timeout: a headset that
@@ -131,7 +133,8 @@ struct btlink {
     long hfp_out_t;           /* when that step started */
     aap_state aap;            /* AirPods battery over AAP (PSM 0x1001) */
     unsigned aap_scid;        /* our AAP channel, 0 none */
-    int aap_step;             /* 0 not tried, 1 L2CAP, 2 handshake sent, 3 notify sent, 4 gave up */
+    int aap_step;             /* AAP_ST_* */
+    int aap_ack;              /* AAP_EV_HELLO / AAP_EV_FEATURES answers seen */
     long aap_t;               /* when that step started */
     int aap_logged;           /* AAP packets hex-logged */
     int avlog_n;              /* AVRCP rx frames hex-logged in this window */
@@ -1180,10 +1183,23 @@ static void aap_rx(btlink *l, const unsigned char *d, int len)
         log_line("aap: rx %d bytes: %s%s", len, hx, len > 24 ? "..." : "");
         l->aap_logged++;
     }
-    if (aap_input(&l->aap, d, len)) {
+    {
+        static const char *const modes[] = { "?", "off", "noise cancellation", "transparency", "adaptive" };
+        static const char *const ears[] = { "in ear", "out", "in case" };
+        int mode = l->aap.mode, ca = l->aap.ca, e0 = l->aap.ear[0], e1 = l->aap.ear[1];
+        int ev = aap_input(&l->aap, d, len);
+        l->aap_ack |= ev & (AAP_EV_HELLO | AAP_EV_FEATURES);
         const int *v = l->aap.lvl;
-        log_line("aap: AirPods battery left %d%% right %d%% case %d%%%s (-1 = not in use)",
-                 v[AAP_LEFT], v[AAP_RIGHT], v[AAP_CASE], aap_charging(&l->aap) == 1 ? ", charging" : "");
+        if (ev & AAP_EV_BATTERY)
+            log_line("aap: AirPods battery left %d%% right %d%% case %d%%%s (-1 = not in use)",
+                     v[AAP_LEFT], v[AAP_RIGHT], v[AAP_CASE], aap_charging(&l->aap) == 1 ? ", charging" : "");
+        if ((ev & AAP_EV_SETTING) && l->aap.mode != mode)
+            log_line("aap: noise control %s", modes[l->aap.mode]);
+        if ((ev & AAP_EV_SETTING) && l->aap.ca != ca)
+            log_line("aap: conversational awareness %s", l->aap.ca ? "on" : "off");
+        if ((ev & AAP_EV_EAR) && (l->aap.ear[0] != e0 || l->aap.ear[1] != e1))
+            log_line("aap: buds %s / %s", l->aap.ear[0] >= 0 ? ears[l->aap.ear[0]] : "?",
+                     l->aap.ear[1] >= 0 ? ears[l->aap.ear[1]] : "?");
     }
 }
 
@@ -3083,41 +3099,49 @@ void btlink_aap_tick(btlink *l)
 {
     chan *c;
     unsigned char p[32];
-    int n;
     long now;
 
-    if (!l || !btlink_is_up(l) || l->aap_step >= 3) return;
+    if (!l || !btlink_is_up(l) || l->aap_step >= AAP_ST_READY) return;
     now = now_ms();
     c = l->aap_scid ? chan_by_scid(l, l->aap_scid) : NULL;
+    if (l->aap_step != AAP_ST_IDLE && l->aap_step != AAP_ST_L2CAP && (!c || c->st != CH_OPEN)) {
+        l->aap_scid = 0;
+        l->aap_step = AAP_ST_FAILED;
+        return;
+    }
     switch (l->aap_step) {
-    case 0:
-        l->aap_step = 4;
+    case AAP_ST_IDLE:
+        l->aap_step = AAP_ST_FAILED;
         c = chan_open_start(l, AAP_PSM);
         if (!c) return;
-        log_line("aap: opening the AirPods channel (PSM %#x) for the battery", AAP_PSM);
+        log_line("aap: opening the AirPods channel (PSM %#x)", AAP_PSM);
         l->aap_scid = c->scid;
-        l->aap_step = 1;
+        l->aap_step = AAP_ST_L2CAP;
         l->aap_t = now;
         return;
-    case 1:
+    case AAP_ST_L2CAP:
         if (c && c->st == CH_OPEN) {
-            n = aap_build_handshake(p, (int)sizeof p);
-            (void)l2_send_raw(l, c->dcid, p, n);
-            l->aap_step = 2;
+            (void)l2_send_raw(l, c->dcid, p, aap_build_handshake(p, (int)sizeof p));
+            l->aap_step = AAP_ST_HELLO;
             l->aap_t = now;
         } else if (!c || c->st == CH_CLOSED || now - l->aap_t > HFP_OPEN_WAIT_MS) {
             log_line("aap: headset did not take the AirPods channel (no battery from it)");
             if (c && c->st != CH_CLOSED) chan_close_disc(l, c);
             l->aap_scid = 0;
-            l->aap_step = 4;
+            l->aap_step = AAP_ST_FAILED;
         }
         return;
-    case 2:
-        if (!c || c->st != CH_OPEN) { l->aap_scid = 0; l->aap_step = 4; return; }
-        if (now - l->aap_t < 300) return;         /* let the handshake land */
-        n = aap_build_notify(p, (int)sizeof p);
-        (void)l2_send_raw(l, c->dcid, p, n);
-        l->aap_step = 3;
+    case AAP_ST_HELLO:                      /* handshake answered (or 1 s): features */
+        if (!(l->aap_ack & AAP_EV_HELLO) && now - l->aap_t < 1000) return;
+        (void)l2_send_raw(l, c->dcid, p, aap_build_features(p, (int)sizeof p));
+        l->aap_step = AAP_ST_FEATURES;
+        l->aap_t = now;
+        return;
+    case AAP_ST_FEATURES:                   /* features answered (or 1 s): notifications */
+        if (!(l->aap_ack & AAP_EV_FEATURES) && now - l->aap_t < 1000) return;
+        (void)l2_send_raw(l, c->dcid, p, aap_build_notify(p, (int)sizeof p));
+        log_line("aap: AirPods channel set up%s", l->aap_ack == (AAP_EV_HELLO | AAP_EV_FEATURES) ? "" : " (an answer was missing)");
+        l->aap_step = AAP_ST_READY;
         return;
     default:
         return;
@@ -3133,6 +3157,50 @@ int btlink_aap_battery(const btlink *l, int lvl[4], int chg[4])
         if (chg) chg[i] = l->aap.chg[i];
     }
     return 1;
+}
+
+static int aap_send(btlink *l, const unsigned char *p, int n)
+{
+    chan *c = l && l->aap_scid && l->aap_step == AAP_ST_READY ? chan_by_scid(l, l->aap_scid) : NULL;
+    if (!c || c->st != CH_OPEN || n <= 0) return 0;
+    return l2_send_raw(l, c->dcid, p, n) > 0;
+}
+
+int btlink_aap_set_mode(btlink *l, int mode)
+{
+    unsigned char p[16];
+    if (!l || !aap_send(l, p, aap_build_mode(p, (int)sizeof p, mode))) return 0;
+    log_line("aap: asking for noise control mode %d", mode);
+    return 1;
+}
+
+int btlink_aap_set_ca(btlink *l, int on)
+{
+    unsigned char p[16];
+    if (!l || !aap_send(l, p, aap_build_ca(p, (int)sizeof p, on))) return 0;
+    /* The AirPods apply it without answering (seen on AirPods Pro: the new
+     * value only shows up on the next connect), so take it as set. */
+    l->aap.ca = on != 0;
+    log_line("aap: conversational awareness set %s", on ? "on" : "off");
+    return 1;
+}
+
+int btlink_aap_up(const btlink *l)
+{
+    const chan *c = l && l->aap_scid && l->aap_step == AAP_ST_READY ? chan_by_scid((btlink *)l, l->aap_scid) : NULL;
+    return c && c->st == CH_OPEN;
+}
+
+void btlink_aap_controls(const btlink *l, int *mode, int *ca, int ear[2])
+{
+    if (mode) *mode = l ? l->aap.mode : 0;
+    if (ca) *ca = l ? l->aap.ca : -1;
+    if (ear) { ear[0] = l ? l->aap.ear[0] : -1; ear[1] = l ? l->aap.ear[1] : -1; }
+}
+
+int btlink_aap_ears_out(const btlink *l)
+{
+    return btlink_aap_up(l) ? aap_ears_out(&l->aap) : -1;
 }
 
 int btlink_aap_pct(const btlink *l)

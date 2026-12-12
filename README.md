@@ -36,11 +36,12 @@ HearBridge PS5 is a payload (ELF) that plays your PS5's game and system audio on
 - Auto-reconnect on startup with a USB Bluetooth adapter, plus device renaming from the web UI.
 - Google Home Mini and other speakers with an uncategorized audio class show up in the scan list.
 - **AirPods battery** on a USB adapter: each bud and the case, read over Apple's own accessory channel (AirPods send no battery over HFP or AVRCP).
+- **AirPods controls** on the Home page: noise control (Off, Noise Cancellation, Transparency, Adaptive), Conversational Awareness, and a mute while both AirPods are out of your ears.
 - Headsets that wait for the console to open the hands-free link get it opened (battery only, never call audio), so their battery shows too.
 
 ## Install
 
-1. Download **HearBridge-1.5.1.elf** from the [latest release](https://github.com/RizwanAhsan99/HearBridge-PS5/releases/latest).
+1. Download **HearBridge-1.5.2.elf** from the [latest release](https://github.com/RizwanAhsan99/HearBridge-PS5/releases/latest).
 2. Send it to your ELF loader on port 9021.
 3. Open **http://&lt;console-ip&gt;:6767** or the **HearBridge** tile, then pair your headphones in **Settings**.
 

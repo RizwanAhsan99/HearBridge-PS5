@@ -151,6 +151,17 @@ int  btlink_aap_battery(const btlink *l, int lvl[4], int chg[4]);
 /* Lower bud (or single battery) percent, -1 none; every bud charging 1. */
 int  btlink_aap_pct(const btlink *l);
 int  btlink_aap_charging(const btlink *l);
+/* 1 while the AAP channel is open and set up. */
+int  btlink_aap_up(const btlink *l);
+/* Set noise control (AAP_MODE_*) / Conversational Awareness. 1 = sent;
+ * the AirPods report the setting in effect back (btlink_aap_controls). */
+int  btlink_aap_set_mode(btlink *l, int mode);
+int  btlink_aap_set_ca(btlink *l, int on);
+/* Last reported noise control (0 unknown), Conversational Awareness (-1
+ * unknown) and ear detection per bud (AAP_EAR_*, -1 unknown). */
+void btlink_aap_controls(const btlink *l, int *mode, int *ca, int ear[2]);
+/* 1 = both buds out of the ears, 0 = one in, -1 unknown / no AAP. */
+int  btlink_aap_ears_out(const btlink *l);
 /* Bumped each time the headset itself changed the volume (its buttons/app). */
 int  btlink_avrcp_headset_moves(const btlink *l);
 /* Earbud next / previous track keys step the volume (setting, default on). */

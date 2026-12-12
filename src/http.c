@@ -134,7 +134,7 @@ static int is_write_path(const char *path)
         "/api/headset", "/api/mute", "/api/tone", "/api/connect", "/api/disconnect",
         "/api/stop", "/api/reset", "/api/latency", "/api/codec", "/api/eq", "/api/clean", "/api/night",
         "/api/hci", "/api/game", "/api/backup", "/api/backup-delete", "/api/restore", "/api/keyvol", "/api/block",
-        "/api/adapter", "/api/rename", "/api/autoconnect",
+        "/api/adapter", "/api/rename", "/api/autoconnect", "/api/airpods",
     };
     size_t i;
     for (i = 0; i < sizeof w / sizeof w[0]; i++)
@@ -251,7 +251,8 @@ static int status_json(hb_ctl *c, char *o, int max)
         "\"chip\":{\"vid\":\"%s\",\"pid\":\"%s\",\"vendor\":\"%s\",\"family\":\"%s\",\"mediatek\":%d,\"profile\":\"%s\"},"
         "\"adapter\":{\"external\":%d,\"node\":\"%s\",\"pref\":\"%s\",\"nodes\":%s,\"adapters\":%s},"
         "\"lat_extra\":{\"backoff_ms\":%d,\"normal_ms\":%d,\"auto\":%d,\"auto_ms\":%d},"
-        "\"battery\":{\"status\":\"%s\",\"level\":%d,\"pct\":%d,\"src\":\"%s\",\"none\":%d,\"l\":%d,\"r\":%d,\"case\":%d},\"hs_moves\":%d,"
+        "\"battery\":{\"status\":\"%s\",\"level\":%d,\"pct\":%d,\"src\":\"%s\",\"none\":%d,\"l\":%d,\"r\":%d,\"case\":%d},"
+        "\"airpods\":{\"on\":%d,\"mode\":%d,\"ca\":%d,\"ear\":[%d,%d],\"ear_mute\":%d,\"ear_muted\":%d},\"hs_moves\":%d,"
         "\"link\":{\"score\":%d,\"rssi\":%d,\"lq\":%d,\"drops_min\":%d},"
         "\"night\":{\"on\":%d,\"db10\":%d},\"batt_alert\":{\"level\":%d,\"seq\":%u},\"rest_watch\":%d,\"usb_audio\":%d,\"usb_audio_name\":\"%s\",\"usb_sony\":%d,\"usb_esp\":%d,\"usb_sony_name\":\"%s\",\"usb_esp_name\":\"%s\",\"key_vol\":%d,\"auto_connect\":%d,"
         "\"game\":{\"avail\":%d,\"id\":\"%s\",\"name\":\"%s\",\"profile\":%d,\"active\":%d,\"exact\":%d,\"from\":\"%s\",\"dirty\":%d,\"saved\":%s},\"events\":%s}",
@@ -275,7 +276,8 @@ static int status_json(hb_ctl *c, char *o, int max)
         (c->batt_chg > 0 || c->battery == AVRCP_BATT_EXTERNAL) ? "charging" : avrcp_battery_key(c->battery),
         avrcp_battery_level(c->battery), c->batt_pct,
         c->batt_pct < 0 ? "" : c->batt_src == 1 ? "hf" : c->batt_src == 2 ? "apple" : c->batt_src == 3 ? "airpods" : "",
-        c->batt_none, c->batt_part[0], c->batt_part[1], c->batt_part[2], c->hs_moves,
+        c->batt_none, c->batt_part[0], c->batt_part[1], c->batt_part[2],
+        c->aap_on, c->aap_mode, c->aap_ca, c->aap_ear[0], c->aap_ear[1], c->ear_mute, c->ear_muted, c->hs_moves,
         c->link_score, c->link_rssi == 127 ? 0 : c->link_rssi, c->link_lq, c->drops_min,
         c->night, c->night_db10, c->batt_alert, c->batt_alert_seq, c->rest_watch, c->usb_audio, ua_name, c->usb_sony, c->usb_esp, ua_sony, ua_esp, c->key_vol, c->auto_connect,
         c->game_avail, c->game_id, gname, c->game_profile, c->game_active, c->game_exact, gfrom, c->game_dirty, gl, ev);
@@ -925,6 +927,20 @@ int http_handle(hb_ctl *c, const char *req, int reqlen, char *out, int max)
         if (!query_int(q, "on", &v)) goto bad;
         c->key_vol = v != 0;
         c->key_vol_dirty = 1;
+    } else if (!strcmp(path, "/api/airpods")) {
+        /* AirPods over AAP: mode=1..4 noise control (off, noise cancellation,
+         * transparency, adaptive), ca=0|1 Conversational Awareness (both sent
+         * to the AirPods by the stream loop), earmute=0|1 mute while both
+         * buds are out (saved for all AirPods). */
+        int any = 0;
+        if (query_int(q, "mode", &v)) {
+            if (v < 1 || v > 4) goto bad;
+            c->aap_req_mode = v;
+            any = 1;
+        }
+        if (query_int(q, "ca", &v)) { c->aap_req_ca = v != 0; any = 1; }
+        if (query_int(q, "earmute", &v)) { c->ear_mute = v != 0; c->ear_mute_dirty = 1; any = 1; }
+        if (!any) goto bad;
     } else if (!strcmp(path, "/api/autoconnect")) {
         /* on=0|1: auto-reconnect to the last headset on startup when using a
          * USB Bluetooth adapter (saved in the autoconnect file). */

@@ -80,6 +80,7 @@
 #define TONE_PATH STATE_DIR "/tone"          /* exists → 1 kHz test tone */
 #define GAIN_PATH STATE_DIR "/gain"          /* text: linear gain, e.g. 5 */
 #define KEYVOL_PATH STATE_DIR "/keyvol"      /* "0": earbud next / previous keys stay track keys */
+#define EARMUTE_PATH STATE_DIR "/earmute"    /* "0": AirPods out of the ears do not mute */
 #define AUTOCONN_PATH STATE_DIR "/autoconnect" /* "0": no startup auto-reconnect on USB adapter */
 #define DUMP_PATH STATE_DIR "/media_dump.bin"
 #define DUMP_FLAG_PATH STATE_DIR "/media_dump"   /* exists → dump the first media packets (debug) */
@@ -1752,6 +1753,24 @@ static void write_key_vol(int on)
     rename(KEYVOL_PATH ".tmp", KEYVOL_PATH);
 }
 
+/* Mute while both AirPods are out: on unless the file says 0. */
+static int read_ear_mute(void)
+{
+    FILE *f = fopen(EARMUTE_PATH, "r");
+    char buf[8] = "";
+    if (f) { if (!fgets(buf, sizeof buf, f)) buf[0] = 0; fclose(f); }
+    return buf[0] != '0';
+}
+
+static void write_ear_mute(int on)
+{
+    FILE *f = fopen(EARMUTE_PATH ".tmp", "w");
+    if (!f) return;
+    fputs(on ? "1\n" : "0\n", f);
+    fclose(f);
+    rename(EARMUTE_PATH ".tmp", EARMUTE_PATH);
+}
+
 /* Auto-reconnect on startup (USB adapter only): on unless the file says 0. */
 static int read_auto_connect(void)
 {
@@ -1883,10 +1902,11 @@ static void prefs_attach(const unsigned char addr[6])
  * write them down. */
 static void persist_gain_if_dirty(void)
 {
-    int pct = -1, prefs = 0, kv = -1, ac = -1;
+    int pct = -1, prefs = 0, kv = -1, ac = -1, em = -1;
     CTL_LOCK(&g_ctl);
     if (g_ctl.key_vol_dirty) { kv = g_ctl.key_vol; g_ctl.key_vol_dirty = 0; }
     if (g_ctl.auto_connect_dirty) { ac = g_ctl.auto_connect; g_ctl.auto_connect_dirty = 0; }
+    if (g_ctl.ear_mute_dirty) { em = g_ctl.ear_mute; g_ctl.ear_mute_dirty = 0; }
     if (g_ctl.gain_dirty) {
         pct = g_ctl.gain_pct;
         g_ctl.gain_dirty = 0;
@@ -1902,6 +1922,10 @@ static void persist_gain_if_dirty(void)
     if (kv >= 0) {
         write_key_vol(kv);
         log_line("avrcp: earbud next / previous %s", kv ? "change the volume" : "stay track keys");
+    }
+    if (em >= 0) {
+        write_ear_mute(em);
+        log_line("aap: mute while both AirPods are out %s", em ? "on" : "off");
     }
     if (ac >= 0) {
         write_auto_connect(ac);
@@ -2260,6 +2284,7 @@ static void reload_settings(headset_ini *ini)
         g_ctl.gain_pct = read_gain_pct();
     }
     g_ctl.key_vol = read_key_vol();
+    g_ctl.ear_mute = read_ear_mute();
     g_ctl.auto_connect = read_auto_connect();
     CTL_UNLOCK(&g_ctl);
     publish_saved(g_stream_up ? ini : (ini->ok ? ini : NULL));
@@ -2557,7 +2582,8 @@ static int run_session(a2dp_session *asess, hci_t hci, headset_ini *ini)
     double tone_phase = 0.0, sine_phase = 0.0;
     float peak_seen = 0.f;
     int tone = 0, tone_file = 0, gain_milli = 1000, out_peak = 0, gain_pct, muted;
-    int apple_audio = 0;               /* AirPods / Beats: battery over AAP */
+    int apple_audio = 0;               /* AirPods / Beats: battery and controls over AAP */
+    int ear_out = 0, ear_mute_on = 1;  /* both AirPods out: the stream is muted */
     hb_night night;
     hb_batt_alert balert;
     int rest_now = 0;
@@ -3008,7 +3034,7 @@ stream_setup:
 
         /* Web requests + headset volume (cheap; under the lock). */
         {
-            int v, do_rename;
+            int v, do_rename, aap_mode_req, aap_ca_req;
             btlink_avrcp_key_flush(link);         /* earbud / volume keys reach the headset */
             if (hci_usb_is_external() && now_ms() - t_start > HB_HFP_OPEN_MS) {
                 btlink_hfp_tick(link);            /* battery: open hands-free (never blocks) */
@@ -3095,8 +3121,28 @@ stream_setup:
             g_ctl.hs_moves = btlink_avrcp_headset_moves(link);
             btlink_avrcp_seek_volume(link, g_ctl.key_vol);
             do_rename = g_ctl.req_rename;
+            aap_mode_req = g_ctl.aap_req_mode;
+            aap_ca_req = g_ctl.aap_req_ca;
+            g_ctl.aap_req_mode = 0;
+            g_ctl.aap_req_ca = -1;
+            ear_mute_on = g_ctl.ear_mute;
             CTL_UNLOCK(&g_ctl);
             if (do_rename) apply_rename(ini);
+            /* AirPods (AAP): noise control and Conversational Awareness from
+             * the page; mute while both buds are out of the ears. */
+            if (aap_mode_req) (void)btlink_aap_set_mode(link, aap_mode_req);
+            if (aap_ca_req >= 0) (void)btlink_aap_set_ca(link, aap_ca_req);
+            {
+                int out = ear_mute_on && btlink_aap_ears_out(link) == 1;
+                if (out != ear_out) {
+                    ear_out = out;
+                    log_line("aap: both AirPods %s, stream %s", out ? "out" : "back in", out ? "muted" : "unmuted");
+                    note_event(out ? "AirPods out: muted" : "AirPods back in");
+                    CTL_LOCK(&g_ctl);
+                    g_ctl.ear_muted = out;
+                    CTL_UNLOCK(&g_ctl);
+                }
+            }
             if (changed) {
                 log_line("stream: headset volume %d/127 -> gain", v);
                 /* Moved on the headset itself: next time it starts there too
@@ -3227,6 +3273,10 @@ stream_setup:
             op = gain_apply_soft_eq(pcm, nframes * 2, gain_milli, &eq);
             if (op > out_peak) out_peak = op;
         }
+        if (ear_out) {                   /* both AirPods out: silence, keep the stream */
+            memset(pcm, 0, (size_t)nframes * 4);
+            out_peak = 0;
+        }
         if (!packer_feed(&pk, pcm, nframes)) break;
         samples += nframes;
 
@@ -3296,6 +3346,8 @@ stream_setup:
                     g_ctl.batt_part[0] = g_ctl.batt_src == 3 ? lv[AAP_LEFT] : -1;
                     g_ctl.batt_part[1] = g_ctl.batt_src == 3 ? lv[AAP_RIGHT] : -1;
                     g_ctl.batt_part[2] = g_ctl.batt_src == 3 ? lv[AAP_CASE] : -1;
+                    g_ctl.aap_on = btlink_aap_up(link);
+                    btlink_aap_controls(link, &g_ctl.aap_mode, &g_ctl.aap_ca, g_ctl.aap_ear);
                 }
                 {
                     /* Volume fallback: while the page is open (it polls
@@ -4204,6 +4256,7 @@ int main(void)
     snprintf(g_ctl.saved_path, sizeof g_ctl.saved_path, "%s", SAVED_JSON);
     g_ctl.gain_pct = read_gain_pct();
     g_ctl.key_vol = read_key_vol();
+    g_ctl.ear_mute = read_ear_mute();
     g_ctl.auto_connect = read_auto_connect();
     log_line("startup: auto-reconnect on USB adapter %s (%s)", g_ctl.auto_connect ? "on" : "off", AUTOCONN_PATH);
     log_line("volume: base gain %d%% (%s)", g_ctl.gain_pct, GAIN_PATH);

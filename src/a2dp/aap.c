@@ -1,9 +1,13 @@
-/* aap.c - AirPods battery over AAP (see aap.h). */
+/* aap.c - AirPods battery and controls over AAP (see aap.h). */
 #include "aap.h"
 
 #include <string.h>
 
 #define AAP_OP_BATTERY 0x0004
+#define AAP_OP_EAR     0x0006
+#define AAP_OP_CONTROL 0x0009
+#define AAP_CTL_MODE   0x0D    /* listening mode: 1 off, 2 ANC, 3 transparency, 4 adaptive */
+#define AAP_CTL_CA     0x28    /* Conversational Awareness: 1 on, 2 off */
 #define AAP_ST_CHARGING     0x01
 #define AAP_ST_DISCONNECTED 0x04
 
@@ -12,6 +16,8 @@ void aap_init(aap_state *a)
     int i;
     memset(a, 0, sizeof *a);
     for (i = 0; i < AAP_PARTS; i++) { a->lvl[i] = -1; a->chg[i] = -1; }
+    a->ca = -1;
+    a->ear[0] = a->ear[1] = -1;
 }
 
 static int put(unsigned char *out, int max, const unsigned char *p, int n)
@@ -28,19 +34,65 @@ int aap_build_handshake(unsigned char *out, int max)
     return put(out, max, p, (int)sizeof p);
 }
 
-int aap_build_notify(unsigned char *out, int max)
+int aap_build_features(unsigned char *out, int max)
 {
-    static const unsigned char p[] = { 0x04, 0x00, 0x04, 0x00, 0x0F, 0x00, 0xFF, 0xFF, 0xFF, 0xFF };
+    static const unsigned char p[] = { 0x04, 0x00, 0x04, 0x00, 0x4D, 0x00, 0xD7, 0x00,
+                                       0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
     return put(out, max, p, (int)sizeof p);
 }
 
-/* 04 00 04 00 04 00 <count> then per part: <type> 01 <level> <status> 01. */
+int aap_build_notify(unsigned char *out, int max)
+{
+    static const unsigned char p[] = { 0x04, 0x00, 0x04, 0x00, 0x0F, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF };
+    return put(out, max, p, (int)sizeof p);
+}
+
+/* Control setting: 04 00 04 00 09 00 <setting> <value> 00 00 00. */
+static int control(unsigned char *out, int max, int setting, int value)
+{
+    unsigned char p[11] = { 0x04, 0x00, 0x04, 0x00, 0x09, 0x00, 0, 0, 0x00, 0x00, 0x00 };
+    p[6] = (unsigned char)setting;
+    p[7] = (unsigned char)value;
+    return put(out, max, p, (int)sizeof p);
+}
+
+int aap_build_mode(unsigned char *out, int max, int mode)
+{
+    if (mode < AAP_MODE_OFF || mode > AAP_MODE_ADAPTIVE) return 0;
+    return control(out, max, AAP_CTL_MODE, mode);
+}
+
+int aap_build_ca(unsigned char *out, int max, int on)
+{
+    return control(out, max, AAP_CTL_CA, on ? 1 : 2);
+}
+
 int aap_input(aap_state *a, const unsigned char *d, int len)
 {
-    int n, i;
-    if (len < 7 || d[0] != 0x04 || d[1] != 0x00 || d[2] != 0x04 || d[3] != 0x00 ||
-        (d[4] | (d[5] << 8)) != AAP_OP_BATTERY)
+    int n, i, op;
+    if (len >= 4 && d[0] == 0x01 && d[1] == 0x00 && d[2] == 0x04 && d[3] == 0x00) return AAP_EV_HELLO;
+    if (len >= 6 && d[0] == 0x04 && d[1] == 0x00 && d[2] == 0x04 && d[3] == 0x00 && d[4] == 0x2B && d[5] == 0x00)
+        return AAP_EV_FEATURES;
+    if (len < 7 || d[0] != 0x04 || d[1] != 0x00 || d[2] != 0x04 || d[3] != 0x00) return 0;
+    op = d[4] | (d[5] << 8);
+    if (op == AAP_OP_CONTROL && len >= 8) {
+        if (d[6] == AAP_CTL_MODE && d[7] >= AAP_MODE_OFF && d[7] <= AAP_MODE_ADAPTIVE) {
+            a->mode = d[7];
+            return AAP_EV_SETTING;
+        }
+        if (d[6] == AAP_CTL_CA && (d[7] == 1 || d[7] == 2)) {
+            a->ca = d[7] == 1;
+            return AAP_EV_SETTING;
+        }
         return 0;
+    }
+    /* Ear detection: 04 00 04 00 06 00 <primary> <secondary>. */
+    if (op == AAP_OP_EAR && len >= 8) {
+        for (i = 0; i < 2; i++) a->ear[i] = d[6 + i] <= AAP_EAR_CASE ? d[6 + i] : -1;
+        return AAP_EV_EAR;
+    }
+    /* Battery: <count> then per part <type> 01 <level> <status> 01. */
+    if (op != AAP_OP_BATTERY) return 0;
     n = d[6];
     if (n < 1 || n > 8 || 7 + 5 * n > len) return 0;
     for (i = 0; i < n; i++) {
@@ -57,6 +109,13 @@ int aap_input(aap_state *a, const unsigned char *d, int len)
         }
     }
     a->seq++;
+    return AAP_EV_BATTERY;
+}
+
+int aap_ears_out(const aap_state *a)
+{
+    if (a->ear[0] == AAP_EAR_IN || a->ear[1] == AAP_EAR_IN) return 0;
+    if (a->ear[0] < 0 || a->ear[1] < 0) return -1;
     return 1;
 }
 
