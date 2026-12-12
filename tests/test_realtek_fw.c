@@ -3,10 +3,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "btchip.h"
 #include "hci.h"
 #include "hci_cmd.h"
+#include "host_bdaddr.h"
 #include "realtek_fw.h"
 
 static int failures;
@@ -394,8 +396,48 @@ static void test_ensure(const char *dir)
     }
 }
 
+/* The PS5 keeps its own Bluetooth address for the DualSense: a USB stick must
+ * never carry it (two radios on one address, the pad could not reconnect). */
+static void test_bdaddr(void)
+{
+    static const unsigned char con[6] = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 };
+    static const unsigned char usb[6] = { 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6 };
+    static const unsigned char other[6] = { 0xb1, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6 };
+    unsigned char out[6], got[6];
+    char dir[] = "/tmp/hb_bdaddr_XXXXXX", path[96];
+    FILE *f;
+
+    CHECK(hb_bdaddr_usb_pick(NULL, NULL, usb, out) == 1 && !memcmp(out, usb, 6),
+          "bdaddr: nothing saved -> the stick's own address becomes shared");
+    CHECK(hb_bdaddr_usb_pick(other, con, usb, out) == 0 && !memcmp(out, other, 6),
+          "bdaddr: a shared stick address is cloned onto the next stick");
+    CHECK(hb_bdaddr_usb_pick(con, con, usb, out) == 1 && !memcmp(out, usb, 6),
+          "bdaddr: a shared address that is the console's is dropped for the stick's own");
+    CHECK(hb_bdaddr_usb_pick(NULL, con, con, out) == 1 && memcmp(out, con, 6) != 0,
+          "bdaddr: a stick still carrying the console's address gets a different one");
+
+    if (!mkdtemp(dir)) { CHECK(0, "bdaddr: mkdtemp"); return; }
+    hb_host_bdaddr_dir_override(dir);
+    snprintf(path, sizeof path, "%s/host_bdaddr", dir);
+    f = fopen(path, "w");
+    if (f) { fputs("66:55:44:33:22:11\n", f); fclose(f); }   /* 1.4.4 and older: no origin line */
+    CHECK(!hb_host_bdaddr_load(got), "bdaddr: an old file (maybe the console's address) is not used for a stick");
+    CHECK(hb_host_bdaddr_console_load(got) && !memcmp(got, con, 6) && !fopen(path, "r"),
+          "bdaddr: the old address is kept as the console's and the shared file retired");
+    CHECK(hb_host_bdaddr_save(other) && hb_host_bdaddr_load(got) && !memcmp(got, other, 6),
+          "bdaddr: a stick address saved now loads back");
+    CHECK(hb_host_bdaddr_save(con) && !hb_host_bdaddr_load(got),
+          "bdaddr: the console's address never loads as the shared one");
+    remove(path);
+    snprintf(path, sizeof path, "%s/console_bdaddr", dir);
+    remove(path);
+    rmdir(dir);
+    hb_host_bdaddr_dir_override(NULL);
+}
+
 int main(int argc, char **argv)
 {
+    test_bdaddr();
     test_identity();
     test_is_realtek();
     if (argc > 1) test_ensure(argv[1]);

@@ -6,7 +6,14 @@
  * address in /data/hearbridge/host_bdaddr and write it onto every USB adapter
  * at bring-up (CSR BCCMD PSKEY_BDADDR + warm reset; Realtek vendor config
  * offset 0x0030 via the firmware download). The console chip is never
- * rewritten: when it is selected its address becomes the saved one.
+ * rewritten, and its address is never shared: the PS5 keeps using it for the
+ * DualSense, so a stick carrying it too left two radios answering to one
+ * address and the pad could not reconnect. It is kept in console_bdaddr only,
+ * so a stick that still carries it can be moved off it.
+ *
+ * host_bdaddr is "AA:BB:CC:DD:EE:FF\nusb\n". A file without the "usb" line
+ * (1.4.4 and older) may hold the console's address: it is retired and its
+ * address treated as the console's (headsets are paired again once).
  */
 #ifndef HEARBRIDGE_HOST_BDADDR_H
 #define HEARBRIDGE_HOST_BDADDR_H
@@ -14,15 +21,29 @@
 #include "hci.h"
 
 #define HB_HOST_BDADDR_PATH "/data/hearbridge/host_bdaddr"
+#define HB_CONSOLE_BDADDR_PATH "/data/hearbridge/console_bdaddr"
 
-/* 1 when the file holds a valid 6-byte address (little-endian wire order). */
+/* 1 when a USB stick's shared address is saved (little-endian wire order).
+ * Never the console's address. */
 int hb_host_bdaddr_load(unsigned char out[6]);
 
-/* Persist addr (wire order). 1 on success. */
+/* Persist a USB stick's address as the shared one (wire order). 1 on success. */
 int hb_host_bdaddr_save(const unsigned char addr[6]);
 
-/* Console chip: remember its address as the shared host address. */
+/* 1 when the console chip's own address is known (wire order). */
+int hb_host_bdaddr_console_load(unsigned char out[6]);
+
+/* Console chip: remember its address so no USB stick is given it. */
 void hb_host_bdaddr_learn_console(hci_t hci);
+
+/* Pure: the address a USB stick whose address is cur should carry. shared /
+ * console are NULL when not saved / not known. 1 = out must be saved as the
+ * shared address. */
+int hb_bdaddr_usb_pick(const unsigned char *shared, const unsigned char *console,
+                       const unsigned char cur[6], unsigned char out[6]);
+
+/* Host tests only: keep both files in dir. Empty/NULL clears. */
+void hb_host_bdaddr_dir_override(const char *dir);
 
 /* USB stick bring-up: clone the saved (or first-seen) address onto this
  * adapter. is_csr / is_realtek select the write path. Returns 1 always
