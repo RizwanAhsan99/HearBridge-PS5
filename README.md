@@ -35,10 +35,12 @@ HearBridge PS5 is a payload (ELF) that plays your PS5's game and system audio on
 - Game profiles, battery percent, night mode and one-tap headset switching.
 - Auto-reconnect on startup with a USB Bluetooth adapter, plus device renaming from the web UI.
 - Google Home Mini and other speakers with an uncategorized audio class show up in the scan list.
+- **AirPods battery** on a USB adapter: each bud and the case, read over Apple's own accessory channel (AirPods send no battery over HFP or AVRCP).
+- Headsets that wait for the console to open the hands-free link get it opened (battery only, never call audio), so their battery shows too.
 
 ## Install
 
-1. Download **HearBridge-1.4.7.elf** from the [latest release](https://github.com/RizwanAhsan99/HearBridge-PS5/releases/latest).
+1. Download **HearBridge-1.4.8.elf** from the [latest release](https://github.com/RizwanAhsan99/HearBridge-PS5/releases/latest).
 2. Send it to your ELF loader on port 9021.
 3. Open **http://&lt;console-ip&gt;:6767** or the **HearBridge** tile, then pair your headphones in **Settings**.
 
@@ -133,6 +135,8 @@ Realtek detection by chip identity by [jamesst20](https://github.com/jamesst20) 
 SBC build fix for newer compilers by [keravyn-ops](https://github.com/keravyn-ops) ([#47](https://github.com/X-F1REBALL-X/HearBridge-PS5/pull/47))
 
 Deferred log rotation, saved device renaming, and USB startup auto-reconnect by [nicolasjweber](https://github.com/nicolasjweber) ([#64](https://github.com/X-F1REBALL-X/HearBridge-PS5/pull/64), [#65](https://github.com/X-F1REBALL-X/HearBridge-PS5/pull/65), [#66](https://github.com/X-F1REBALL-X/HearBridge-PS5/pull/66))
+
+AirPods accessory protocol (AAP) battery messages as documented by [LibrePods](https://github.com/kavishdevar/librepods)
 
 Bundled RTL8761BU firmware blobs are from the
 [linux-firmware](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/tree/rtl_bt)

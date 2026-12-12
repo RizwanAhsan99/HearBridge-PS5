@@ -205,6 +205,78 @@ int main(void)
               "close: only the mux open: DISC on DLCI 0 at once");
     }
 
+    /* We open (AirPods wait for the AG): SABM 0, PN, SABM on the headset's
+     * channel, MSC, then the headset's AT commands. The headset is the
+     * responder now: its commands carry C/R 0, its responses C/R 1. */
+    {
+        hfp_state g;
+        unsigned char m[16];
+        int i, got;
+        hfp_init(&g, cap, NULL, lg);
+        CHECK(hfp_open(&g, 0) == 0 && hfp_open(&g, 31) == 0, "open: bad channel refused");
+        nout = 0;
+        CHECK(hfp_open(&g, 3) == 1 && nout == 1 && rfc_parse(out[0], outn[0], 0, &f) == 0 &&
+              f.type == RFC_SABM && f.dlci == 0 && f.cr == 1 && f.pf, "open: SABM on DLCI 0 (initiator C/R 1)");
+        CHECK(hfp_open(&g, 3) == 0, "open: not twice");
+        nout = 0;
+        n = rfc_build(m, sizeof m, 0, 1, RFC_UA, 1, -1, NULL, 0); hfp_input(&g, m, n);
+        CHECK(g.mux_up && nout == 1 && rfc_parse(out[0], outn[0], 0, &f) == 0 && f.type == RFC_UIH && f.dlci == 0 &&
+              f.len == 10 && f.info[0] == 0x83 && f.info[2] == 6 && f.info[3] == 0xF0 && f.info[9] == 7,
+              "open: UA, then PN for DLCI 6 asking credit flow");
+        {
+            unsigned char pn[10] = { 0x81, 0x11, 6, 0xE0, 7, 0, 100, 0, 0, 4 };
+            nout = 0;
+            n = rfc_build(m, sizeof m, 0, 0, RFC_UIH, 0, -1, pn, 10); hfp_input(&g, m, n);
+            CHECK(g.cfc && g.tx_credits == 4 && g.mtu == 100 && nout == 1 &&
+                  rfc_parse(out[0], outn[0], 1, &f) == 0 && f.type == RFC_SABM && f.dlci == 6 && f.cr == 1,
+                  "open: PN answer (credit flow, 4 credits, frame 100), SABM on DLCI 6");
+        }
+        nout = 0;
+        n = rfc_build(m, sizeof m, 6, 1, RFC_UA, 1, -1, NULL, 0); hfp_input(&g, m, n);
+        CHECK(g.dlci_up && g.dlci == 6 && !g.opening && nout == 1 && rfc_parse(out[0], outn[0], 1, &f) == 0 &&
+              f.dlci == 0 && f.info[0] == 0xE3 && f.info[2] == 0x1B, "open: DLCI 6 up, our MSC for it");
+        CHECK(strstr(logbuf, "hfp: hands-free channel opened") != NULL, "open: logged");
+        nout = 0;
+        {
+            static const char at[] = "AT+BRSF=191\r";
+            static unsigned char fr[64];
+            n = rfc_build(fr, sizeof fr, 6, 0, RFC_UIH, 1, 2, (const unsigned char *)at, (int)strlen(at));
+            hfp_input(&g, fr, n);
+        }
+        for (i = 0, got = 0; i < nout; i++)
+            if (!rfc_parse(out[i], outn[i], 1, &f) && f.dlci == 6 && f.cr == 1 && f.type == RFC_UIH &&
+                f.len > 6 && !memcmp(f.info, "\r\n+BRSF", 7)) got = 1;
+        CHECK(got && g.hf_features == 191 && g.tx_credits == 4 + 2 - 1, "open: headset AT answered on DLCI 6 (C/R 1)");
+        {
+            static const char at[] = "AT+IPHONEACCEV=1,1,4\r";
+            static unsigned char fr[64];
+            n = rfc_build(fr, sizeof fr, 6, 0, RFC_UIH, 0, -1, (const unsigned char *)at, (int)strlen(at));
+            hfp_input(&g, fr, n);
+        }
+        CHECK(g.battery == 50 && g.battery_src == 2, "open: AirPods battery 4 -> 50%");
+        nout = 0;
+        CHECK(hfp_close(&g) == 1 && rfc_parse(out[0], outn[0], 1, &f) == 0 && f.type == RFC_DISC && f.dlci == 6 &&
+              f.cr == 1, "open: our close as initiator (C/R 1)");
+
+        /* Refused: DM on the channel closes the mux; DM on DLCI 0 ends it. */
+        hfp_init(&g, cap, NULL, lg);
+        (void)hfp_open(&g, 5);
+        n = rfc_build(m, sizeof m, 0, 1, RFC_UA, 1, -1, NULL, 0); hfp_input(&g, m, n);
+        {
+            unsigned char pn[10] = { 0x81, 0x11, 10, 0xE0, 7, 0, 127, 0, 0, 7 };
+            n = rfc_build(m, sizeof m, 0, 0, RFC_UIH, 0, -1, pn, 10); hfp_input(&g, m, n);
+        }
+        nout = 0;
+        n = rfc_build(m, sizeof m, 10, 1, RFC_DM, 1, -1, NULL, 0); hfp_input(&g, m, n);
+        CHECK(g.open_failed && !g.dlci_up && g.closing == 2 && nout == 1 && rfc_parse(out[0], outn[0], 1, &f) == 0 &&
+              f.type == RFC_DISC && f.dlci == 0, "open: DM on the channel -> refused, mux closed");
+        hfp_init(&g, cap, NULL, lg);
+        (void)hfp_open(&g, 5);
+        n = rfc_build(m, sizeof m, 0, 1, RFC_DM, 1, -1, NULL, 0); hfp_input(&g, m, n);
+        CHECK(g.open_failed && !g.mux_up && !g.opening && hfp_closed(&g), "open: DM on DLCI 0 -> refused");
+        CHECK(strstr(logbuf, "hfp: headset refused the hands-free channel") != NULL, "open: refusal logged");
+    }
+
     printf("%s (%d failed)\n", fails ? "FAILED" : "all passed", fails);
     return fails != 0;
 }

@@ -8,7 +8,8 @@
  * any call or audio: ATA / ATD / AT+BCC are refused, no codec negotiation
  * is offered and SCO/eSCO requests are rejected by btlink.
  *
- * RFCOMM (TS 07.10 subset as in the RFCOMM 1.2 spec): responder side, the
+ * RFCOMM (TS 07.10 subset as in the RFCOMM 1.2 spec): responder side, or
+ * initiator with hfp_open (headsets that wait for the AG, like AirPods), the
  * multiplexer on DLCI 0, one data DLCI, credit based flow control. Pure:
  * frames go out through the send callback. Developed by X-F1REBALL-X. */
 #ifndef HEARBRIDGE_HFP_H
@@ -51,7 +52,8 @@ typedef struct {
     int outq_n;
     char line[160];               /* AT command being received */
     int line_n;
-    int hf_features;              /* from AT+BRSF */
+    int at_logged;                /* AT commands logged this session */
+    int hf_features;             /* from AT+BRSF */
     int slc;                      /* Service Level Connection established */
     int bind_batt;                /* headset supports HF indicator 2 */
     int battery;                  /* 0..100, -1 unknown */
@@ -59,11 +61,20 @@ typedef struct {
     int battery_src;              /* 0 none, 1 BIEV, 2 IPHONEACCEV */
     int battery_chg;              /* -1 unknown, 0 not, 1 charging (IPHONEACCEV key 2) */
     int closing;                  /* our close: 1 DISC on the DLC sent, 2 DISC on DLCI 0 sent */
+    int opening;                  /* our open: 1 SABM on DLCI 0 sent, 2 PN sent, 3 SABM on the DLC sent */
+    int want_dlci;                /* DLC we are opening */
+    int open_failed;              /* the headset refused our open (DM) */
 } hfp_state;
 
 void hfp_init(hfp_state *h, hfp_send_fn send, void *ud, hfp_log_fn log);
 /* One L2CAP SDU from the RFCOMM channel (one RFCOMM frame). */
 void hfp_input(hfp_state *h, const unsigned char *d, int len);
+
+/* We open the RFCOMM session (AirPods never do; they wait for the AG):
+ * SABM on DLCI 0, PN with credit flow, SABM on the headset's hands-free
+ * server channel, then MSC. The headset then sends its AT commands as
+ * usual. Feed the answers through hfp_input. 1 = started. */
+int  hfp_open(hfp_state *h, int channel);
 
 /* Clean close from our side (before the L2CAP channel goes): DISC on the
  * hands-free DLC, its UA, then DISC on DLCI 0. 1 = a close was started,

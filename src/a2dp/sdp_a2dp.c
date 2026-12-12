@@ -9,18 +9,19 @@ static int g_sdp_no_sink;
 /* Set when SDP never answered and the fixed AVDTP PSM was assumed. */
 static int g_sdp_fallback;
 
-/* Walk SDP data elements; find L2CAP UUID 0x0100 followed by uint16 PSM. */
-static int find_l2cap_psm(const unsigned char *p, int n, unsigned *out_psm)
+/* Walk SDP data elements; find protocol UUID proto (L2CAP 0x0100, RFCOMM
+ * 0x0003) followed by its uint parameter (PSM, server channel). */
+static int find_proto_param(const unsigned char *p, int n, unsigned proto, unsigned *out)
 {
     int i = 0;
-    int after_l2cap = 0;
+    int after_proto = 0;
 
     while (i < n) {
         int type, size, hl, clen;
         if (i >= n) break;
         type = p[i] >> 3;
         size = p[i] & 7;
-        if (type == 0) { i += 1; after_l2cap = 0; continue; }
+        if (type == 0) { i += 1; after_proto = 0; continue; }
         if (size < 5) {
             static const int fixed[5] = {1,2,4,8,16};
             clen = fixed[size];
@@ -41,16 +42,16 @@ static int find_l2cap_psm(const unsigned char *p, int n, unsigned *out_psm)
         if (hl + clen > n - i) return 0;
 
         if (type == 6 || type == 7) {
-            if (find_l2cap_psm(p + i + hl, clen, out_psm)) return 1;
-            after_l2cap = 0;
+            if (find_proto_param(p + i + hl, clen, proto, out)) return 1;
+            after_proto = 0;
         } else if (type == 3 && clen == 2) { /* UUID16 */
             unsigned uuid = be16(p + i + hl);
-            after_l2cap = (uuid == 0x0100);
-        } else if (type == 1 && clen == 2 && after_l2cap) { /* uint16 PSM */
-            *out_psm = be16(p + i + hl);
+            after_proto = (uuid == proto);
+        } else if (type == 1 && (clen == 1 || clen == 2) && after_proto) { /* uint8 / uint16 */
+            *out = clen == 1 ? p[i + hl] : be16(p + i + hl);
             return 1;
         } else {
-            after_l2cap = 0;
+            after_proto = 0;
         }
         i += hl + clen;
     }
@@ -190,7 +191,7 @@ static unsigned sdp_search_once(btlink *link, unsigned scid, int timeout_ms)
             g_sdp_no_sink = 1;
             return 0;
         }
-        if (find_l2cap_psm(acc, acc_len, &psm) && psm) {
+        if (find_proto_param(acc, acc_len, 0x0100, &psm) && psm) {
             log_line("sdp: AVDTP L2CAP PSM %#x", psm);
             return psm;
         }
@@ -262,4 +263,39 @@ int sdp_probe_a2dp_sink(btlink *link, int timeout_ms, unsigned *psm)
     if (g_sdp_no_sink) return 0;
     if (!p || g_sdp_fallback) return -1;
     return 1;
+}
+
+int sdp_find_hf_channel(btlink *link, int timeout_ms)
+{
+    /* ServiceSearchAttribute: Hands-Free 0x111E, ProtocolDescriptorList. */
+    static const unsigned char req[] = {
+        0x06, 0x00, 0x01, 0x00, 0x0F,
+        0x35, 0x03, 0x19, 0x11, 0x1E,
+        0x01, 0x00,
+        0x35, 0x05, 0x0A, 0x00, 0x04, 0x00, 0x04,
+        0x00
+    };
+    unsigned char rsp[512];
+    unsigned scid, ch = 0;
+    int got;
+
+    if (!link || !btlink_is_up(link)) return 0;
+    scid = btlink_chan_open(link, BTLINK_PSM_SDP, timeout_ms);
+    if (!scid) {
+        log_line("sdp: hands-free lookup: no SDP channel");
+        return 0;
+    }
+    if (btlink_l2_send(link, scid, req, (int)sizeof req) &&
+        (got = btlink_wait_rx(link, scid, rsp, (int)sizeof rsp, timeout_ms)) >= 7 &&
+        rsp[0] == 0x07 && be16(rsp + 1) == 1) {
+        int bytes = (int)be16(rsp + 5);
+        if (7 + bytes <= got && find_proto_param(rsp + 7, bytes, 0x0003, &ch) && ch >= 1 && ch <= 30)
+            log_line("sdp: headset hands-free on RFCOMM channel %u", ch);
+        else
+            log_line("sdp: headset has no hands-free record");
+    } else {
+        log_line("sdp: hands-free lookup got no answer");
+    }
+    btlink_chan_close(link, scid);
+    return ch >= 1 && ch <= 30 ? (int)ch : 0;
 }

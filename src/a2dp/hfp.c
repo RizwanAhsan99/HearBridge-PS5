@@ -7,6 +7,7 @@
 
 #define RFC_MAX_FRAME 127          /* our RFCOMM max frame size (1-byte length) */
 #define RFC_CREDITS   7            /* credits we hand the headset */
+#define HFP_AT_LOG_MAX 24          /* AT commands logged per session */
 
 /* Mux control message types (TS 07.10 5.4.6.3), C/R and EA bits cleared. */
 #define MUX_PN    0x80
@@ -251,6 +252,11 @@ static void at_bytes(hfp_state *h, const unsigned char *d, int n)
                 char r[400];
                 int m;
                 h->line[h->line_n] = 0;
+                if (h->at_logged < HFP_AT_LOG_MAX) {   /* what this headset asks, once per session */
+                    snprintf(r, sizeof r, "hfp: headset sent %.120s", h->line);
+                    say(h, r);
+                    h->at_logged++;
+                }
                 m = hfp_at(h, h->line, r, (int)sizeof r);
                 if (m > (int)sizeof r - 1) m = (int)sizeof r - 1;
                 if (m > 0) put_text(h, r, m);
@@ -274,7 +280,17 @@ static void on_mux(hfp_state *h, const unsigned char *m, int n)
         else { if (n < 3) return; vl = (m[1] >> 1) | (m[2] << 7); hl = 3; }
         if (hl + vl > n) return;
         v = m + hl;
-        if (!is_cmd) {                              /* answers to our MSC etc. */
+        if (!is_cmd) {                              /* answers to our PN, MSC etc. */
+            if (type == MUX_PN && h->opening == 2 && vl >= 8 && (v[0] & 0x3F) == h->want_dlci) {
+                int fs = v[4] | (v[5] << 8);
+                if (fs <= 0 || fs > RFC_MAX_FRAME) fs = RFC_MAX_FRAME;
+                h->cfc = (v[1] >> 4) == 0xE;
+                h->tx_credits = h->cfc ? v[7] & 7 : 0;
+                h->rx_credits = h->cfc ? RFC_CREDITS : 0;
+                h->mtu = fs;
+                h->opening = 3;
+                tx(h, h->want_dlci, cr_cmd(h), RFC_SABM, 1, -1, NULL, 0);
+            }
             m += hl + vl; n -= hl + vl;
             continue;
         }
@@ -385,8 +401,39 @@ void hfp_input(hfp_state *h, const unsigned char *d, int len)
         break;
     case RFC_UA:
     case RFC_DM:
-        /* Answers to our own close. */
-        if (h->closing == 1 && f.dlci == h->dlci) {
+        /* Answers to our own open. */
+        if (h->opening && f.type == RFC_DM && (f.dlci == 0 || f.dlci == h->want_dlci)) {
+            say(h, "hfp: headset refused the hands-free channel");
+            h->opening = 0;
+            h->open_failed = 1;
+            if (f.dlci && h->mux_up) {
+                h->closing = 2;
+                tx(h, 0, cr_cmd(h), RFC_DISC, 1, -1, NULL, 0);
+            } else {
+                h->mux_up = 0;
+            }
+        } else if (h->opening == 1 && f.dlci == 0) {
+            unsigned char pn[8];
+            h->mux_up = 1;
+            h->opening = 2;
+            pn[0] = (unsigned char)h->want_dlci;
+            pn[1] = 0xF0;                         /* UIH frames, credit flow asked */
+            pn[2] = 7;                            /* priority */
+            pn[3] = 0;
+            pn[4] = RFC_MAX_FRAME; pn[5] = 0;
+            pn[6] = 0;
+            pn[7] = RFC_CREDITS;
+            mux_send(h, MUX_PN, 1, pn, 8);
+        } else if (h->opening == 3 && f.dlci == h->want_dlci) {
+            unsigned char msc[2];
+            h->opening = 0;
+            h->dlci = f.dlci;
+            h->dlci_up = 1;
+            msc[0] = (unsigned char)((f.dlci << 2) | 2 | 1);
+            msc[1] = 0x8D;                        /* RTC, RTR, DV */
+            mux_send(h, MUX_MSC, 1, msc, 2);
+            say(h, "hfp: hands-free channel opened");
+        } else if (h->closing == 1 && f.dlci == h->dlci) {   /* answers to our own close */
             h->dlci_up = 0; h->slc = 0; h->outq_n = 0; h->line_n = 0;
             h->closing = 2;
             tx(h, 0, cr_cmd(h), RFC_DISC, 1, -1, NULL, 0);
@@ -400,8 +447,20 @@ void hfp_input(hfp_state *h, const unsigned char *d, int len)
     }
 }
 
+int hfp_open(hfp_state *h, int channel)
+{
+    if (h->mux_up || h->opening || channel < 1 || channel > 30) return 0;
+    h->peer_init = 0;                             /* we are the initiator */
+    h->want_dlci = channel << 1;                  /* server on the responder: D = 0 */
+    h->open_failed = 0;
+    h->opening = 1;
+    tx(h, 0, cr_cmd(h), RFC_SABM, 1, -1, NULL, 0);
+    return 1;
+}
+
 int hfp_close(hfp_state *h)
 {
+    h->opening = 0;
     if (!h->mux_up) return 0;
     if (h->dlci_up) {
         h->closing = 1;

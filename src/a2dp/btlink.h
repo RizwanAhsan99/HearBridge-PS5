@@ -133,6 +133,24 @@ int  btlink_hfp_battery(const btlink *l);
 int  btlink_hfp_battery_src(const btlink *l);
 /* 1 = headset reports charging/docked over HFP, 0 not, -1 unknown. */
 int  btlink_hfp_battery_chg(const btlink *l);
+/* The headset's hands-free RFCOMM channel from its SDP record (0 unknown). */
+void btlink_hfp_set_channel(btlink *l, int ch);
+int  btlink_hfp_channel(const btlink *l);
+/* 1 while a hands-free RFCOMM session is open or being opened (either side). */
+int  btlink_hfp_up(const btlink *l);
+/* Open the hands-free channel ourselves, once per link, for headsets that
+ * wait for the AG (AirPods). Never blocks: call every loop turn once the
+ * stream has settled; it gives up quietly if the headset does not answer. */
+void btlink_hfp_tick(btlink *l);
+/* AirPods battery over AAP (aap.h): open PSM 0x1001, handshake, ask for
+ * notifications. Once per link, never blocks: call every loop turn. */
+void btlink_aap_tick(btlink *l);
+/* 1 once an AAP battery message came: lvl / chg per part (AAP_LEFT,
+ * AAP_RIGHT, AAP_CASE, AAP_SINGLE; -1 unknown). */
+int  btlink_aap_battery(const btlink *l, int lvl[4], int chg[4]);
+/* Lower bud (or single battery) percent, -1 none; every bud charging 1. */
+int  btlink_aap_pct(const btlink *l);
+int  btlink_aap_charging(const btlink *l);
 /* Bumped each time the headset itself changed the volume (its buttons/app). */
 int  btlink_avrcp_headset_moves(const btlink *l);
 /* Earbud next / previous track keys step the volume (setting, default on). */

@@ -20,6 +20,10 @@ static inline unsigned sdp_avdtp_psm_or_default(unsigned psm)
     return psm ? psm : BTLINK_PSM_AVDTP;
 }
 
+/* The headset's Hands-Free (0x111E) RFCOMM server channel, 0 if it has
+ * none or SDP did not answer. One short query on a fresh SDP channel. */
+int sdp_find_hf_channel(btlink *link, int timeout_ms);
+
 /* Set: one SDP attempt only (timeout_ms is the whole budget). */
 extern int sdp_one_round;
 

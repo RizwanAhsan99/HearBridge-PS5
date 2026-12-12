@@ -13,6 +13,7 @@
 #include "a2dp/a2dp.h"
 #include "a2dp/avdtp.h"
 #include "a2dp/btlink.h"
+#include "a2dp/aap.h"
 #include "a2dp/headset_ini.h"
 #include "a2dp/paired.h"
 #include "a2dp/devclass.h"
@@ -197,7 +198,8 @@ static int accept_one(btlink *link, const headset_ini *ini, int ms)
 #define HB_DROPPED_LISTEN_MS 10000   /* page to a just-left headset failed: listen this long */
 #define HB_VOLQ_MS     15000   /* page open, no volume report this long: ask the headset again */
 #define HB_VOLQ_PAGE_MS 5000   /* page counts as open while it polled within this */
-#define HB_BATT_WAIT_MS 8000   /* no battery report by then: "Not shown by this headset" */
+#define HB_BATT_WAIT_MS 15000  /* no battery report by then: "Not shown by this headset" */
+#define HB_HFP_OPEN_MS  5000   /* stream this long before we open the hands-free channel (and AAP) */
 /* After a hang-up right after encryption: wait this long for its own call. */
 #define HB_CALLBACK_MS 2500
 static int probe_after(hci_t hci, btlink *link, headset_ini *ini, btlink **linkp, unsigned *psm);
@@ -1682,6 +1684,20 @@ static void fill_sine_1k(int16_t *out, int frames, int sample_rate, double *phas
     }
 }
 
+/* AirPods / Beats by name (case-insensitive): worth an AAP channel. A
+ * renamed pair without either word gets no AAP battery. */
+static int name_says_apple(const char *n)
+{
+    static const char *w[] = { "airpods", "beats" };
+    size_t i, k, j;
+    for (j = 0; n && j < sizeof w / sizeof *w; j++)
+        for (i = 0; n[i]; i++) {
+            for (k = 0; w[j][k] && n[i + k] && (n[i + k] | 0x20) == w[j][k]; k++) {}
+            if (!w[j][k]) return 1;
+        }
+    return 0;
+}
+
 static int file_exists(const char *path)
 {
     struct stat st;
@@ -2541,6 +2557,7 @@ static int run_session(a2dp_session *asess, hci_t hci, headset_ini *ini)
     double tone_phase = 0.0, sine_phase = 0.0;
     float peak_seen = 0.f;
     int tone = 0, tone_file = 0, gain_milli = 1000, out_peak = 0, gain_pct, muted;
+    int apple_audio = 0;               /* AirPods / Beats: battery over AAP */
     hb_night night;
     hb_batt_alert balert;
     int rest_now = 0;
@@ -2833,6 +2850,14 @@ stream_setup:
         }
     }
 
+    /* Battery over HFP (USB adapter only, the console chip stays the pad's):
+     * AirPods never open the hands-free channel themselves, they wait for
+     * the AG. Find their channel now (one short SDP query before the first
+     * packet); btlink_hfp_tick opens it once the stream has settled. */
+    if (hci_usb_is_external() && !btlink_hfp_up(link) && !btlink_hfp_channel(link))
+        btlink_hfp_set_channel(link, sdp_find_hf_channel(link, 1500));
+    apple_audio = name_says_apple(ini->name);
+
     hb_eq_init(&eq);
     hb_night_init(&night, scfg.sample_rate);
     hb_batt_alert_reset(&balert);
@@ -2984,6 +3009,10 @@ stream_setup:
         {
             int v, do_rename;
             btlink_avrcp_key_flush(link);         /* earbud / volume keys reach the headset */
+            if (hci_usb_is_external() && now_ms() - t_start > HB_HFP_OPEN_MS) {
+                btlink_hfp_tick(link);            /* battery: open hands-free (never blocks) */
+                if (apple_audio) btlink_aap_tick(link);   /* AirPods battery over AAP */
+            }
             v = btlink_avrcp_volume(link, &changed);
             avst = btlink_avrcp_state(link);
             CTL_LOCK(&g_ctl);
@@ -3254,6 +3283,18 @@ stream_setup:
                 g_ctl.batt_pct = btlink_hfp_battery(link);
                 g_ctl.batt_src = btlink_hfp_battery_src(link);
                 g_ctl.batt_chg = btlink_hfp_battery_chg(link);
+                {
+                    /* AirPods over AAP: per bud and case, wins over HFP. */
+                    int lv[4], ch[4];
+                    if (btlink_aap_battery(link, lv, ch) && btlink_aap_pct(link) >= 0) {
+                        g_ctl.batt_pct = btlink_aap_pct(link);
+                        g_ctl.batt_src = 3;
+                        g_ctl.batt_chg = btlink_aap_charging(link);
+                    }
+                    g_ctl.batt_part[0] = g_ctl.batt_src == 3 ? lv[AAP_LEFT] : -1;
+                    g_ctl.batt_part[1] = g_ctl.batt_src == 3 ? lv[AAP_RIGHT] : -1;
+                    g_ctl.batt_part[2] = g_ctl.batt_src == 3 ? lv[AAP_CASE] : -1;
+                }
                 {
                     /* Volume fallback: while the page is open (it polls
                      * /api/status) and the headset has sent no volume report

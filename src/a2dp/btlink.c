@@ -4,6 +4,7 @@
 #include "acl_pool.h"
 #include "avrcp.h"
 #include "hfp.h"
+#include "aap.h"
 #include "sdp_server.h"
 #include "hci_cmd.h"
 #include "log.h"
@@ -55,6 +56,7 @@ enum {
 #define REBIND_MAX       2        /* own CFG_REQs answering a peer re-config */
 #define CFG_OPT_MAX    16
 #define HFP_CLOSE_WAIT_MS 600     /* our RFCOMM close: both UAs */
+#define HFP_OPEN_WAIT_MS  8000    /* our RFCOMM open: each step (L2CAP, then RFCOMM) */
 #define DISC_RSP_WAIT_MS  1000    /* L2CAP DISC_RSPs before the HCI Disconnect */
 /* Once our ACL is up, authentication + encryption get this long of their
  * own, whatever was left of the caller's page timeout: a headset that
@@ -122,8 +124,16 @@ typedef struct {
 struct btlink {
     hci_t hci;
     avrcp_state avrcp;
-    hfp_state hfp;            /* HFP AG on inbound RFCOMM: battery only */
+    hfp_state hfp;            /* HFP AG for the battery only (either side opens RFCOMM) */
     unsigned hfp_scid;        /* RFCOMM channel the hfp state belongs to */
+    int hf_ch;                /* headset's hands-free RFCOMM channel (SDP), 0 unknown */
+    int hfp_out;              /* our own open: 0 not tried, 1 L2CAP, 2 RFCOMM, 3 done */
+    long hfp_out_t;           /* when that step started */
+    aap_state aap;            /* AirPods battery over AAP (PSM 0x1001) */
+    unsigned aap_scid;        /* our AAP channel, 0 none */
+    int aap_step;             /* 0 not tried, 1 L2CAP, 2 handshake sent, 3 notify sent, 4 gave up */
+    long aap_t;               /* when that step started */
+    int aap_logged;           /* AAP packets hex-logged */
     int avlog_n;              /* AVRCP rx frames hex-logged in this window */
     long avlog_t;             /* start of that window */
     unsigned long avlog_skipped;
@@ -1158,6 +1168,25 @@ static void hfp_log(const char *m)
     log_line("%s", m);
 }
 
+/* AirPods over AAP: only the battery message is used; the first packets
+ * are hex-logged to see what this headset sends. */
+static void aap_rx(btlink *l, const unsigned char *d, int len)
+{
+    if (l->aap_logged < 12) {
+        char hx[3 * 24 + 1];
+        int i, m = len < 24 ? len : 24;
+        for (i = 0; i < m; i++) snprintf(hx + 3 * i, 4, "%02x ", d[i]);
+        hx[3 * m] = 0;
+        log_line("aap: rx %d bytes: %s%s", len, hx, len > 24 ? "..." : "");
+        l->aap_logged++;
+    }
+    if (aap_input(&l->aap, d, len)) {
+        const int *v = l->aap.lvl;
+        log_line("aap: AirPods battery left %d%% right %d%% case %d%%%s (-1 = not in use)",
+                 v[AAP_LEFT], v[AAP_RIGHT], v[AAP_CASE], aap_charging(&l->aap) == 1 ? ", charging" : "");
+    }
+}
+
 static void on_frame(btlink *l, unsigned cid, const unsigned char *d, int len)
 {
     chan *c;
@@ -1179,7 +1208,11 @@ static void on_frame(btlink *l, unsigned cid, const unsigned char *d, int len)
         avctp_reply(l, c, d, len);
         return;
     }
-    if (c->inbound && c->psm == BTLINK_PSM_RFCOMM) {
+    if (c->psm == AAP_PSM && c->scid == l->aap_scid) {
+        aap_rx(l, d, len);
+        return;
+    }
+    if (c->psm == BTLINK_PSM_RFCOMM && (c->inbound || c->scid == l->hfp_scid)) {
         if (l->hfp_scid != c->scid) {          /* new RFCOMM session; battery value kept */
             int b = l->hfp.battery, bs = l->hfp.battery_seq, src = l->hfp.battery_src;
             hfp_init(&l->hfp, hfp_tx, l, hfp_log);
@@ -1831,6 +1864,7 @@ btlink *btlink_create(hci_t hci, int acl_mtu, int acl_buffers)
     l->next_scid = 0x0040;
     avrcp_init(&l->avrcp, 64);
     hfp_init(&l->hfp, hfp_tx, l, hfp_log);
+    aap_init(&l->aap);
     l->rssi = 127;
     l->lq = -1;
     return l;
@@ -2434,26 +2468,15 @@ static void info_exchange(btlink *l)
     l->info_wait_id = 0;
 }
 
-unsigned btlink_chan_open(btlink *l, unsigned psm, int timeout_ms)
+/* Take a free slot and send the Connection Request; the pump does the rest. */
+static chan *chan_open_start(btlink *l, unsigned psm)
 {
-    chan *c;
+    chan *c = chan_free_slot(l);
     unsigned char r[4];
-    long deadline;
-    int sig_phase;
 
-    if (!l || !btlink_is_up(l)) return 0;
-    info_exchange(l);
-    if (!btlink_is_up(l)) return 0;
-    c = chan_free_slot(l);
     if (!c) {
         log_line("l2cap: no free channel slot");
-        return 0;
-    }
-    {
-        int i;
-        sig_phase = (psm == BTLINK_PSM_AVDTP);
-        for (i = 0; i < BTLINK_CHAN_MAX; i++)       /* media channel: not a race */
-            if (&l->ch[i] != c && l->ch[i].psm == psm && l->ch[i].st == CH_OPEN) sig_phase = 0;
+        return NULL;
     }
     memset(c, 0, sizeof *c);
     c->psm = psm;
@@ -2464,6 +2487,23 @@ unsigned btlink_chan_open(btlink *l, unsigned psm, int timeout_ms)
     put16(r + 2, c->scid);
     sig_send(l, L2SIG_CONN_REQ, next_sig_id(l), r, 4);
     log_line("l2cap: opening PSM %#x (scid %#x)", psm, c->scid);
+    return c;
+}
+
+unsigned btlink_chan_open(btlink *l, unsigned psm, int timeout_ms)
+{
+    chan *c;
+    long deadline;
+    int sig_phase, i;
+
+    if (!l || !btlink_is_up(l)) return 0;
+    info_exchange(l);
+    if (!btlink_is_up(l)) return 0;
+    sig_phase = (psm == BTLINK_PSM_AVDTP);
+    for (i = 0; i < BTLINK_CHAN_MAX; i++)       /* media channel: not a race */
+        if (l->ch[i].psm == psm && l->ch[i].st == CH_OPEN) sig_phase = 0;
+    c = chan_open_start(l, psm);
+    if (!c) return 0;
 
     deadline = now_ms() + (timeout_ms > 0 ? timeout_ms : 8000);
     while (now_ms() < deadline) {
@@ -2859,6 +2899,75 @@ int btlink_hfp_battery_chg(const btlink *l)
     return l ? l->hfp.battery_chg : -1;
 }
 
+void btlink_hfp_set_channel(btlink *l, int ch)
+{
+    if (l) l->hf_ch = ch;
+}
+
+int btlink_hfp_channel(const btlink *l)
+{
+    return l ? l->hf_ch : 0;
+}
+
+int btlink_hfp_up(const btlink *l)
+{
+    const chan *c;
+    if (!l || !l->hfp_scid) return 0;
+    c = chan_by_scid((btlink *)l, l->hfp_scid);
+    return c && c->st == CH_OPEN && (l->hfp.mux_up || l->hfp.opening);
+}
+
+void btlink_hfp_tick(btlink *l)
+{
+    chan *c;
+    long now;
+
+    if (!l || !btlink_is_up(l) || l->hfp_out == 3) return;
+    now = now_ms();
+    switch (l->hfp_out) {
+    case 0:
+        l->hfp_out = 3;
+        if (l->hf_ch <= 0 || btlink_hfp_up(l) || btlink_chan_find_inbound(l, BTLINK_PSM_RFCOMM)) return;
+        c = chan_open_start(l, BTLINK_PSM_RFCOMM);
+        if (!c) return;
+        log_line("hfp: opening the hands-free channel ourselves (RFCOMM channel %d)", l->hf_ch);
+        l->hfp_scid = c->scid;
+        l->hfp_out = 1;
+        l->hfp_out_t = now;
+        return;
+    case 1:
+        c = chan_by_scid(l, l->hfp_scid);
+        if (c && c->st == CH_OPEN) {
+            int b = l->hfp.battery, bs = l->hfp.battery_seq, src = l->hfp.battery_src;
+            hfp_init(&l->hfp, hfp_tx, l, hfp_log);
+            l->hfp.battery = b; l->hfp.battery_seq = bs; l->hfp.battery_src = src;
+            (void)hfp_open(&l->hfp, l->hf_ch);
+            l->hfp_out = 2;
+            l->hfp_out_t = now;
+        } else if (!c || c->st == CH_CLOSED || now - l->hfp_out_t > HFP_OPEN_WAIT_MS) {
+            log_line("hfp: headset did not take our hands-free channel (no battery from it)");
+            if (c && c->st != CH_CLOSED) chan_close_disc(l, c);
+            l->hfp_scid = 0;
+            l->hfp_out = 3;
+        }
+        return;
+    case 2:
+        c = chan_by_scid(l, l->hfp_scid);
+        if (l->hfp.dlci_up) {
+            l->hfp_out = 3;               /* the headset sends its AT commands now */
+        } else if (!c || c->st != CH_OPEN || l->hfp.open_failed || now - l->hfp_out_t > HFP_OPEN_WAIT_MS) {
+            if (!l->hfp.open_failed)
+                log_line("hfp: no answer to our hands-free open (no battery from it)");
+            if (c && c->st == CH_OPEN) chan_close_disc(l, c);
+            l->hfp_scid = 0;
+            l->hfp_out = 3;
+        }
+        return;
+    default:
+        return;
+    }
+}
+
 int btlink_avrcp_requery(btlink *l)
 {
     unsigned char r[32];
@@ -2968,4 +3077,70 @@ void btlink_release(hci_t hci)
         log_line("stop: page timeout put back (%#06x)", g_pt_orig);
     }
     usleep(100 * 1000);                     /* let the control pipe take them */
+}
+
+void btlink_aap_tick(btlink *l)
+{
+    chan *c;
+    unsigned char p[32];
+    int n;
+    long now;
+
+    if (!l || !btlink_is_up(l) || l->aap_step >= 3) return;
+    now = now_ms();
+    c = l->aap_scid ? chan_by_scid(l, l->aap_scid) : NULL;
+    switch (l->aap_step) {
+    case 0:
+        l->aap_step = 4;
+        c = chan_open_start(l, AAP_PSM);
+        if (!c) return;
+        log_line("aap: opening the AirPods channel (PSM %#x) for the battery", AAP_PSM);
+        l->aap_scid = c->scid;
+        l->aap_step = 1;
+        l->aap_t = now;
+        return;
+    case 1:
+        if (c && c->st == CH_OPEN) {
+            n = aap_build_handshake(p, (int)sizeof p);
+            (void)l2_send_raw(l, c->dcid, p, n);
+            l->aap_step = 2;
+            l->aap_t = now;
+        } else if (!c || c->st == CH_CLOSED || now - l->aap_t > HFP_OPEN_WAIT_MS) {
+            log_line("aap: headset did not take the AirPods channel (no battery from it)");
+            if (c && c->st != CH_CLOSED) chan_close_disc(l, c);
+            l->aap_scid = 0;
+            l->aap_step = 4;
+        }
+        return;
+    case 2:
+        if (!c || c->st != CH_OPEN) { l->aap_scid = 0; l->aap_step = 4; return; }
+        if (now - l->aap_t < 300) return;         /* let the handshake land */
+        n = aap_build_notify(p, (int)sizeof p);
+        (void)l2_send_raw(l, c->dcid, p, n);
+        l->aap_step = 3;
+        return;
+    default:
+        return;
+    }
+}
+
+int btlink_aap_battery(const btlink *l, int lvl[4], int chg[4])
+{
+    int i;
+    if (!l || !l->aap.seq) return 0;
+    for (i = 0; i < AAP_PARTS; i++) {
+        if (lvl) lvl[i] = l->aap.lvl[i];
+        if (chg) chg[i] = l->aap.chg[i];
+    }
+    return 1;
+}
+
+int btlink_aap_pct(const btlink *l)
+{
+    return l && l->aap.seq ? aap_pct(&l->aap) : -1;
+}
+
+int btlink_aap_charging(const btlink *l)
+{
+    return l && l->aap.seq ? aap_charging(&l->aap) : -1;
 }

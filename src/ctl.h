@@ -94,6 +94,7 @@ typedef struct {
     int batt_pct;          /* HFP battery percent 0..100, -1 unknown */
     int batt_src;          /* 0 none, 1 HF indicator (exact), 2 Apple (10 % steps) */
     int batt_chg;          /* 1 charging (HFP dock), 0 not, -1 unknown */
+    int batt_part[3];      /* AirPods (AAP): left, right, case percent, -1 unknown */
     int batt_none;         /* connected a while, the headset reported nothing */
     int hs_moves;          /* volume changes made on the headset itself */
     int key_vol;           /* earbud next / previous keys change the volume (all headsets, default on) */
