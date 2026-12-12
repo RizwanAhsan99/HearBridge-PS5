@@ -86,6 +86,18 @@ int main(void)
           hb_dev_rank(0x001f00, "DualSense Wireless Controller") < 0 && hb_dev_rank(0x000000, "DUALSHOCK 4 Headset") < 0,
           "#34: controllers never listed, whatever the name");
     CHECK(!strcmp(hb_dev_kind(0x000000, "OnePlus Buds Ace 2"), "headphones"), "name hint gets the headphones icon");
+    {
+        /* The page shows only these kinds; a listed device with any other kind is hidden. */
+        const char *k = hb_dev_kind(0x240400, "Rizwan\xe2\x80\x99s Room speaker");
+        CHECK(hb_dev_rank(0x240400, "Rizwan\xe2\x80\x99s Room speaker") >= 0 && k &&
+              (!strcmp(k, "headphones") || !strcmp(k, "headset") || !strcmp(k, "speaker") ||
+               !strcmp(k, "portable") || !strcmp(k, "hifi") || !strcmp(k, "handsfree")),
+              "Home Mini (CoD 240400, uncategorized A/V) listed with a kind the page shows");
+        /* The Home Mini does not always send its name in the scan: it must be
+         * asked for it, or it is skipped as "no name yet". */
+        CHECK(hb_dev_rank_class(0x240400) >= 0 && hb_dev_rank(0x240400, "") == -1,
+              "uncategorized A/V (CoD 240400): name fetched, never listed unnamed");
+    }
     CHECK(hb_dev_rank(0x2c0420, "TCL") == -1 && hb_dev_rank(0x3c0420, "HOT Streamer V4") == -1 &&
           hb_dev_rank_class(0x2c0420) < 0 && hb_dev_rank_class(0x08243c) >= 0 && hb_dev_rank(0x240418, "Coral CM835") == 0,
           "TVs / streamers with a car-audio CoD stay hidden; names fetched for the display class (#35)");

@@ -26,7 +26,9 @@ const char *hb_dev_kind(uint32_t cod, const char *name)
     case 0x08: return "car";
     case 0x02: return "handsfree";
     case 0x09: case 0x0E: case 0x0F: return "tv";   /* set-top, monitor, display+speaker */
-    default:   return says_tv(name) ? "tv" : "av";
+    /* Uncategorized A/V (Google Home Mini: CoD 240400) is listed by name
+     * (hb_dev_rank), so give it a kind the page shows, not "av". */
+    default:   return says_tv(name) ? "tv" : hb_dev_name_hints_headphones(name) ? "headphones" : "av";
     }
 }
 
@@ -97,6 +99,9 @@ static int dev_rank(uint32_t cod, const char *name)
         /* 1.4.1: the display class needs its name first so #35 AirPods can be
          * told from a TV (4 = fetch the name, never listed unnamed). */
         if (minor == 0x0F && !name[0]) return 4;
+        /* Uncategorized A/V (Google Home Mini, CoD 240400) is listed by name
+         * only, and does not always send it in the scan: fetch it. */
+        if (minor == 0x00 && !name[0]) return 4;
         if (minor == 0x0F && !says_tv(name) &&
             (has(name, "airpods") || has(name, "buds") || has(name, "pods") || has(name, "freeclip")))
             return 3;
