@@ -1,0 +1,42 @@
+name: Payload Manager catalog
+
+# A published release refreshes payloads.json (PS5 Payload Manager source)
+# with that release's ELF: version, download URL and SHA-256.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. v1.4.7)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Write payloads.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          ver="${TAG#v}"
+          mkdir -p "$RUNNER_TEMP/rel"
+          gh release download "$TAG" -p "HearBridge-$ver.elf" -D "$RUNNER_TEMP/rel"
+          day=$(gh release view "$TAG" --json publishedAt -q '.publishedAt[:10]')
+          python3 scripts/gen_payloads_json.py "$ver" "$RUNNER_TEMP/rel/HearBridge-$ver.elf" "$day"
+      - name: Commit
+        run: |
+          git diff --quiet -- payloads.json icons.json && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add payloads.json icons.json
+          git commit -m "payloads.json: ${{ github.event.release.tag_name || inputs.tag }}"
+          git push origin HEAD:main

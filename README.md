@@ -44,6 +44,19 @@ HearBridge PS5 is a payload (ELF) that plays your PS5's game and system audio on
 
 Everything else, from features to troubleshooting, is in the **[guide](https://x-f1reball-x.github.io/HearBridge-PS5/)**.
 
+### Updates through PS5 Payload Manager
+
+[PS5 Payload Manager](https://github.com/itsPLK/ps5-payload-manager) can download HearBridge and tell you when a new version is out. The source only offers the HearBridge ELF from this repo's latest release, and every download is checked against its SHA-256.
+
+1. Open Payload Manager and go to **Settings** (gear icon) → **Manage Sources**.
+2. Select **Add Source**, paste this URL and press **Add**:
+
+   ```text
+   https://raw.githubusercontent.com/RizwanAhsan99/HearBridge-PS5/main/payloads.json
+   ```
+
+3. HearBridge shows up under **Audio**. Install it from there, and update it there when a new version appears.
+
 ## Optional: ESP32-S3 for Tempest 3D Audio
 
 The PS5 only fills its USB audio path while a USB headset is selected. A small ESP32-S3 board can act as that headset: plug it into the PS5 over USB, pick **USB Headphones (PS5 Audio Sink)** in Sound settings, and Tempest 3D Audio can turn on. HearBridge still streams the mix to your real Bluetooth headphones.

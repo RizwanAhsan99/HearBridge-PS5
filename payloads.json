@@ -1,0 +1,21 @@
+{
+  "name": "HearBridge PS5",
+  "icons_url": "icons.json",
+  "payloads": [
+    {
+      "id": "hearbridge",
+      "name": "HearBridge",
+      "filename": "HearBridge-1.4.7.elf",
+      "url": "https://github.com/RizwanAhsan99/HearBridge-PS5/releases/download/v1.4.7/HearBridge-1.4.7.elf",
+      "description": "Bluetooth headphones for game and system audio, on the console chip or a USB dongle. Web page on port 6767.",
+      "version": "v1.4.7",
+      "last_update": "2026-12-12",
+      "category": "Audio",
+      "checksum": "95f991a883b64c2164902d39bf5735ac743d73284876bc072d2b7f60e841e8b5",
+      "author": "X-F1REBALL-X, RizwanAhsan99",
+      "icon_key": "hearbridge",
+      "details_url": "https://raw.githubusercontent.com/RizwanAhsan99/HearBridge-PS5/main/README.md",
+      "source": "https://github.com/RizwanAhsan99/HearBridge-PS5/releases"
+    }
+  ]
+}
