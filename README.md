@@ -27,17 +27,18 @@ HearBridge PS5 is a payload (ELF) that plays your PS5's game and system audio on
 
 - One file for every PS5 (Marvell/NXP or MediaTek Bluetooth).
 - **USB Bluetooth adapters:** Realtek RTL8761BU (bundled firmware) and CSR8510, plus the console chip.
-- **Adapter picker** in Settings with instant switching; one pairing shared across adapters.
+- **Adapter picker** in Settings with instant switching; one pairing shared across USB adapters (the console chip keeps its own address, so the DualSense always reconnects).
 - Headset connect and disconnect auto mode.
 - Interface layout updates for TV use.
 - Optional **ESP32-S3** board that shows up on the PS5 as USB headphones, so Tempest 3D Audio can turn on while HearBridge still sends the sound to your real Bluetooth headset.
 - Side menu (Home, Headsets, Sound & games, Connection, Backup) that fits the TV with no scrolling, plus a phone layout with a bottom menu.
 - Game profiles, battery percent, night mode and one-tap headset switching.
 - Auto-reconnect on startup with a USB Bluetooth adapter, plus device renaming from the web UI.
+- Google Home Mini and other speakers with an uncategorized audio class show up in the scan list.
 
 ## Install
 
-1. Download **HearBridge-1.4.6.elf** from the [latest release](https://github.com/X-F1REBALL-X/HearBridge-PS5/releases/latest).
+1. Download **HearBridge-1.4.7.elf** from the [latest release](https://github.com/X-F1REBALL-X/HearBridge-PS5/releases/latest).
 2. Send it to your ELF loader on port 9021.
 3. Open **http://&lt;console-ip&gt;:6767** or the **HearBridge** tile, then pair your headphones in **Settings**.
 
