@@ -1520,9 +1520,9 @@ html{font-size:14px!important}
   .v2 #pg2 .togrow, .v2 #pg2 .arow { padding: .55rem .85rem !important; margin: .45rem 0 !important; }
 }
 /* AirPods card: the two switches side by side, so the headsets list below keeps its rows */
-.v2 #appanel{display:grid;grid-template-columns:repeat(auto-fit,minmax(14rem,1fr));gap:.6rem;margin:0 0 1rem}
-.v2 #appanel>.sub,.v2 #appanel>.seg{grid-column:1/-1;margin:0}
-.v2 #appanel button.night{margin:0;padding:.65rem .9rem}
+.v2 #appanel{display:flex;flex-wrap:wrap;gap:.6rem;margin:0 0 1rem}
+.v2 #appanel>.sub,.v2 #appanel>.seg{flex:1 1 100%;margin:0}
+.v2 #appanel button.night{flex:1 1 14rem;width:auto;min-width:0;margin:0;padding:.65rem .9rem}
 .v2 #appanel .night b{font-size:1.05rem!important}
 .v2 #appanel .nt{min-width:0}
 .v2 #appanel .night b{line-height:1.2}
