@@ -30,7 +30,7 @@ HearBridge PS5 is a payload (ELF) that plays your PS5's game and system audio on
 - **Adapter picker** in Settings with instant switching; one pairing shared across USB adapters (the console chip keeps its own address, so the DualSense always reconnects).
 - Headset connect and disconnect auto mode.
 - Interface layout updates for TV use.
-- Optional **ESP32-S3** board that shows up on the PS5 as USB headphones, so Tempest 3D Audio can turn on while HearBridge still sends the sound to your real Bluetooth headset.
+- Optional **ESP32-S3** or **ESP32-S2** board that shows up on the PS5 as USB headphones, so Tempest 3D Audio can turn on while HearBridge still sends the sound to your real Bluetooth headset.
 - Side menu (Home, Headsets, Sound & games, Connection, Backup) that fits the TV with no scrolling, plus a phone layout with a bottom menu.
 - Game profiles, battery percent, night mode and one-tap headset switching.
 - Auto-reconnect on startup with a USB Bluetooth adapter, plus device renaming from the web UI.
@@ -40,7 +40,7 @@ HearBridge PS5 is a payload (ELF) that plays your PS5's game and system audio on
 
 ## Install
 
-1. Download **HearBridge-1.4.8.elf** from the [latest release](https://github.com/RizwanAhsan99/HearBridge-PS5/releases/latest).
+1. Download **HearBridge-1.5.1.elf** from the [latest release](https://github.com/RizwanAhsan99/HearBridge-PS5/releases/latest).
 2. Send it to your ELF loader on port 9021.
 3. Open **http://&lt;console-ip&gt;:6767** or the **HearBridge** tile, then pair your headphones in **Settings**.
 
@@ -59,17 +59,20 @@ Everything else, from features to troubleshooting, is in the **[guide](https://x
 
 3. HearBridge shows up under **Audio**. Install it from there, and update it there when a new version appears.
 
-## Optional: ESP32-S3 for Tempest 3D Audio
+## 3D Audio (USB Headphones)
 
-The PS5 only fills its USB audio path while a USB headset is selected. A small ESP32-S3 board can act as that headset: plug it into the PS5 over USB, pick **USB Headphones (PS5 Audio Sink)** in Sound settings, and Tempest 3D Audio can turn on. HearBridge still streams the mix to your real Bluetooth headphones.
+When a USB headset or USB audio sink is selected as the PS5's audio output, HearBridge captures the PS5's Tempest 3D Audio stream from `uaudio0` (`bufsoft`) by itself. Nothing needs to be switched in HearBridge.
 
-Board tested: **ESP32-S3 DevKitC-1** (N16R8).
+Any cheap ESP32-S3 board (DevKitC-1, SuperMini and others) or ESP32-S2 board (ESP32-S2 Mini) works once it is flashed with the sink firmware from `tools/esp32-sink`: `HearBridge_USB_Sink_ESP32S3.bin` or `HearBridge_USB_Sink_ESP32S2.bin`, flashed at offset `0x0`. Any USB audio adapter the PS5 lists as **USB Headphones** works too.
 
-1. Download **ESP32-S3-PS5-Audio-Sink.bin** from the [latest release](https://github.com/X-F1REBALL-X/HearBridge-PS5/releases/latest).
-2. Flash it to the ESP32-S3 UART port at offset `0x0` (esptool, or [esptool-js](https://espressif.github.io/esptool-js/) in a browser).
-3. Plug the board's USB-OTG port into the PS5, select **USB Headphones (PS5 Audio Sink)** as the output, and in HearBridge set capture to USB audio.
+1. Flash the ESP32 board on its UART port, then plug its native USB port into the PS5.
+2. In the PS5 **Settings > Sound > Audio Output**, pick **USB Headphones (PS5 Audio Sink)**.
+
+Live Status shows **3D Audio (USB)** while the USB stream is active. If the USB device is unplugged, HearBridge falls back to **Stereo** on its own, and switches back to **3D Audio (USB)** when it is plugged in again.
 
 Full build and flash notes are in `tools/esp32-sink`.
+
+To flash an ESP32-S3 or ESP32-S2 straight from the browser, open the [guide and web flasher](https://x-f1reball-x.github.io/HearBridge-PS5/#sink) in Chrome or Edge on a computer. Connect the board through its UART port, press the flash button for your chip, and pick the serial port. The same section has the `.bin` files to download if you want to flash by hand at offset `0x0`.
 
 ## Internal chip vs USB dongle
 
@@ -137,6 +140,8 @@ SBC build fix for newer compilers by [keravyn-ops](https://github.com/keravyn-op
 Deferred log rotation, saved device renaming, and USB startup auto-reconnect by [nicolasjweber](https://github.com/nicolasjweber) ([#64](https://github.com/X-F1REBALL-X/HearBridge-PS5/pull/64), [#65](https://github.com/X-F1REBALL-X/HearBridge-PS5/pull/65), [#66](https://github.com/X-F1REBALL-X/HearBridge-PS5/pull/66))
 
 AirPods accessory protocol (AAP) battery messages as documented by [LibrePods](https://github.com/kavishdevar/librepods)
+
+USB 3D audio (`uaudio0`) research and initial idea by [Vampinity](https://github.com/Vampinity) ([#48](https://github.com/X-F1REBALL-X/HearBridge-PS5/issues/48), [#62](https://github.com/X-F1REBALL-X/HearBridge-PS5/pull/62))
 
 Bundled RTL8761BU firmware blobs are from the
 [linux-firmware](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/tree/rtl_bt)

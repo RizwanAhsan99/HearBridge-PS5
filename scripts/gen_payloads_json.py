@@ -35,8 +35,8 @@ def main():
             "name": "HearBridge",
             "filename": name,
             "url": "https://github.com/%s/releases/download/v%s/%s" % (REPO, version, name),
-            "description": "Bluetooth headphones for game and system audio, on the console chip "
-                           "or a USB dongle. Web page on port 6767.",
+            "description": "Bluetooth headphones for game and system audio (Tempest 3D through "
+                           "USB headphones), on the console chip or a USB dongle. Web page on port 6767.",
             "version": "v" + version,
             "last_update": day,
             "category": "Audio",
